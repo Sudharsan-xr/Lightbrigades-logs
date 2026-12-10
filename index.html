@@ -129,6 +129,7 @@
             <input
               type="search"
               id="global-search"
+              autocomplete="off"
               placeholder="Search tasks, issues, logs, or members… (/)"
               aria-label="Search tasks, issues, logs, or members"
             />
@@ -210,10 +211,11 @@
             </div>
           </div>
 
-          <form class="quick-assign-bar" id="daily-quick-form">
+          <form class="quick-assign-bar" id="daily-quick-form" autocomplete="off">
             <input
               type="text"
               id="dq-title"
+              autocomplete="off"
               required
               placeholder="Quick-assign a daily or separate task (e.g. Review client feedback, Fix login bug)..."
               aria-label="Quick task title"
@@ -301,7 +303,7 @@
                     <th style="width: 165px;">EOD Check</th>
                     <th style="width: 112px;">Task Date</th>
                     <th style="width: 70px;">Issues</th>
-                    <th style="width: 95px; text-align: right;">Actions</th>
+                    <th style="width: 145px; text-align: right;">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="tasks-tbody"></tbody>

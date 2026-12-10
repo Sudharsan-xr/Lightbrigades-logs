@@ -778,8 +778,9 @@
           <select class="inline-select ${selectEodClass(eod)}" data-inline-eod="${esc(t.id)}" aria-label="EOD outcome">
             ${EOD_STATUSES.map((s) => `<option value="${s}" ${eod === s ? "selected" : ""}>EOD: ${s}</option>`).join("")}
           </select>
-          <input type="text" class="eod-note-input" value="${esc(t.eodNote || "")}" placeholder="EOD note..." data-inline-eod-note="${esc(t.id)}" aria-label="EOD note" />
+          <input type="text" class="eod-note-input" autocomplete="off" value="${esc(t.eodNote || "")}" placeholder="EOD note..." data-inline-eod-note="${esc(t.id)}" aria-label="EOD note" />
           <button type="button" class="btn btn-ghost btn-sm" data-open-drawer="task" data-id="${esc(t.id)}">Details</button>
+          <button type="button" class="btn btn-danger btn-sm" data-delete-task="${esc(t.id)}" title="Remove task">Remove</button>
         </div>
       </div>
     `;
@@ -869,6 +870,7 @@
           <td style="text-align:right;white-space:nowrap;">
             <button type="button" class="btn btn-ghost btn-sm" data-open-drawer="task" data-id="${esc(t.id)}">Notes</button>
             <button type="button" class="btn btn-ghost btn-sm" data-edit-task="${esc(t.id)}">Edit</button>
+            <button type="button" class="btn btn-danger btn-sm" data-delete-task="${esc(t.id)}" title="Remove task">Remove</button>
           </td>
         </tr>
       `;
@@ -893,7 +895,10 @@
               <div class="kanban-card" draggable="true" data-drag-task="${esc(t.id)}" data-open-drawer="task" data-id="${esc(t.id)}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
                   <span class="mono-id">${esc(t.code)}</span>
-                  <span class="badge ${statusBadgeClass(t.priority)}">${esc(t.priority)}</span>
+                  <div style="display:flex;align-items:center;gap:4px">
+                    <span class="badge ${statusBadgeClass(t.priority)}">${esc(t.priority)}</span>
+                    <button type="button" class="btn btn-ghost btn-sm" style="padding:1px 6px;color:var(--danger)" data-delete-task="${esc(t.id)}" title="Remove task">✕</button>
+                  </div>
                 </div>
                 <div style="font-weight:600;font-size:13.5px">${esc(t.title)}</div>
                 <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--text-muted);gap:6px">
@@ -1258,6 +1263,7 @@
             <option value="">Unassigned</option>
             ${state.members.map((m) => `<option value="${esc(m.id)}" ${t.assigneeId === m.id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}
           </select>
+          <button type="button" class="btn btn-danger btn-sm" data-delete-task="${esc(t.id)}" title="Remove task">Remove</button>
         </div>
       </div>
     `;
@@ -1374,7 +1380,7 @@
           </div>
           <div class="form-field">
             <label for="drawer-eod-note">EOD Note</label>
-            <input id="drawer-eod-note" value="${esc(task.eodNote || "")}" placeholder="Completed, pending reason, etc." />
+            <input id="drawer-eod-note" autocomplete="off" value="${esc(task.eodNote || "")}" placeholder="Completed, pending reason, etc." />
           </div>
         </div>
 
@@ -1386,7 +1392,7 @@
           </div>
         </div>
 
-        <form id="drawer-log-form" class="form-field">
+        <form id="drawer-log-form" class="form-field" autocomplete="off">
           <label>Add Check-In Note (Timestamped)</label>
           <textarea id="drawer-new-log" rows="2" placeholder="Record update, blocker, or EOD comment..."></textarea>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
@@ -1451,13 +1457,7 @@
       });
       document.getElementById("drawer-edit-item").addEventListener("click", () => openTaskModal(task.id));
       document.getElementById("drawer-delete-item").addEventListener("click", () => {
-        if (confirm(`Delete task ${task.code}: "${task.title}"?`)) {
-          state.tasks = state.tasks.filter((t) => t.id !== task.id);
-          state.issues.forEach((i) => { if (i.taskId === task.id) i.taskId = ""; });
-          closeDrawer();
-          commit();
-          showToast("Task deleted.");
-        }
+        deleteTask(task.id);
       });
       return;
     }
@@ -1510,7 +1510,7 @@
           </div>
         </div>
 
-        <form id="drawer-issue-log-form" class="form-field">
+        <form id="drawer-issue-log-form" class="form-field" autocomplete="off">
           <label>Add Resolution / Investigation Note</label>
           <textarea id="drawer-issue-new-log" rows="2" placeholder="Log root cause, workaround, or resolution step..."></textarea>
           <div style="display:flex;justify-content:flex-end;margin-top:4px">
@@ -1592,10 +1592,10 @@
     };
 
     openModal(editing ? `Edit ${editing.code}` : "Assign Task", `
-      <form id="task-form" class="form-grid">
+      <form id="task-form" class="form-grid" autocomplete="off">
         <div class="form-field full">
           <label for="tf-title">Task Title *</label>
-          <input id="tf-title" required value="${esc(t.title)}" placeholder="e.g. Deploy staging fix or review client docs" />
+          <input id="tf-title" autocomplete="off" required value="${esc(t.title)}" placeholder="e.g. Deploy staging fix or review client docs" />
         </div>
         <div class="form-field">
           <label for="tf-project">Project (Optional — leave blank for separate task)</label>
@@ -1639,20 +1639,28 @@
         </div>
         <div class="form-field">
           <label for="tf-eodnote">EOD Note</label>
-          <input id="tf-eodnote" value="${esc(t.eodNote || "")}" placeholder="Quick EOD remark..." />
+          <input id="tf-eodnote" autocomplete="off" value="${esc(t.eodNote || "")}" placeholder="Quick EOD remark..." />
         </div>
         <div class="form-field full">
           <label for="tf-notes">Task Details / Manager Notes</label>
           <textarea id="tf-notes" rows="2" placeholder="Instructions, expectations, or context...">${esc(t.notes || "")}</textarea>
         </div>
-        <div class="form-actions full">
-          <button type="button" class="btn btn-secondary" id="tf-cancel">Cancel</button>
-          <button type="submit" class="btn btn-primary">${editing ? "Save Changes" : "Assign Task"}</button>
+        <div class="form-actions full" style="justify-content:${editing ? "space-between" : "flex-end"}">
+          ${editing ? `<button type="button" class="btn btn-danger btn-sm" id="tf-delete">Delete Task</button>` : ""}
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-secondary" id="tf-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary">${editing ? "Save Changes" : "Assign Task"}</button>
+          </div>
         </div>
       </form>
     `);
 
     document.getElementById("tf-cancel").addEventListener("click", closeModal);
+    if (editing) {
+      document.getElementById("tf-delete").addEventListener("click", () => {
+        if (deleteTask(editing.id)) closeModal();
+      });
+    }
     document.getElementById("tf-status").addEventListener("change", (e) => {
       if (e.target.value === "Done") document.getElementById("tf-eod").value = "Completed";
       if (e.target.value === "Blocked") document.getElementById("tf-eod").value = "Blocked";
@@ -1715,10 +1723,10 @@
     };
 
     openModal(editing ? `Edit ${editing.code}` : "Log Issue / Blocker", `
-      <form id="issue-form" class="form-grid">
+      <form id="issue-form" class="form-grid" autocomplete="off">
         <div class="form-field full">
           <label for="if-title">Issue Title *</label>
-          <input id="if-title" required value="${esc(iss.title)}" placeholder="e.g. Staging database connection timeout" />
+          <input id="if-title" autocomplete="off" required value="${esc(iss.title)}" placeholder="e.g. Staging database connection timeout" />
         </div>
         <div class="form-field">
           <label for="if-project">Project</label>
@@ -1813,10 +1821,10 @@
     };
 
     openModal(editing ? "Edit Project" : "New Project", `
-      <form id="project-form" class="form-grid">
+      <form id="project-form" class="form-grid" autocomplete="off">
         <div class="form-field full">
           <label for="pf-name">Project Name *</label>
-          <input id="pf-name" required value="${esc(p.name)}" placeholder="e.g. Platform Launch" />
+          <input id="pf-name" autocomplete="off" required value="${esc(p.name)}" placeholder="e.g. Platform Launch" />
         </div>
         <div class="form-field">
           <label for="pf-status">Status</label>
@@ -1905,18 +1913,18 @@
     };
 
     openModal(editing ? "Edit Team Member" : "Add Team Member", `
-      <form id="member-form" class="form-grid">
+      <form id="member-form" class="form-grid" autocomplete="off">
         <div class="form-field">
           <label for="mf-name">Full Name *</label>
-          <input id="mf-name" required value="${esc(m.name)}" placeholder="Enter member name" />
+          <input id="mf-name" autocomplete="off" required value="${esc(m.name)}" placeholder="Enter member name" />
         </div>
         <div class="form-field">
           <label for="mf-role">Role / Title</label>
-          <input id="mf-role" value="${esc(m.role || "")}" placeholder="e.g. Backend Engineer" />
+          <input id="mf-role" autocomplete="off" value="${esc(m.role || "")}" placeholder="e.g. Backend Engineer" />
         </div>
         <div class="form-field">
           <label for="mf-contact">Email or Handle</label>
-          <input id="mf-contact" value="${esc(m.contact || "")}" placeholder="Optional contact info" />
+          <input id="mf-contact" autocomplete="off" value="${esc(m.contact || "")}" placeholder="Optional contact info" />
         </div>
         <div class="form-field">
           <label for="mf-avail">Availability</label>
@@ -1934,7 +1942,7 @@
         </div>
         <div class="form-field full">
           <label for="mf-skills">Skills / Focus Areas (comma-separated)</label>
-          <input id="mf-skills" value="${esc(m.skills || "")}" placeholder="e.g. APIs, UI, QA" />
+          <input id="mf-skills" autocomplete="off" value="${esc(m.skills || "")}" placeholder="e.g. APIs, UI, QA" />
         </div>
         <div class="form-field full">
           <label for="mf-notes">Manager Notes</label>
@@ -2002,7 +2010,7 @@
     };
 
     openModal(editing ? `Edit ${editing.code}` : "New 1:1 / Team Log", `
-      <form id="checkin-form" class="form-grid">
+      <form id="checkin-form" class="form-grid" autocomplete="off">
         <div class="form-field">
           <label for="cf-type">Log Type</label>
           <select id="cf-type">
@@ -2033,7 +2041,7 @@
         </div>
         <div class="form-field full">
           <label for="cf-next">Follow-Up / Next Action</label>
-          <input id="cf-next" value="${esc(c.nextAction || "")}" placeholder="e.g. Unblock API access by Thursday" />
+          <input id="cf-next" autocomplete="off" value="${esc(c.nextAction || "")}" placeholder="e.g. Unblock API access by Thursday" />
         </div>
         <div class="form-actions full">
           <button type="button" class="btn btn-secondary" id="cf-cancel">Cancel</button>
@@ -2211,6 +2219,18 @@
   }
 
   // ---- Mutations ----
+  function deleteTask(taskId) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) return false;
+    if (!confirm(`Remove task ${task.code}: "${task.title}"?`)) return false;
+    state.tasks = state.tasks.filter((t) => t.id !== taskId);
+    state.issues.forEach((i) => { if (i.taskId === taskId) i.taskId = ""; });
+    if (ui.drawerItem?.type === "task" && ui.drawerItem.id === taskId) closeDrawer();
+    commit();
+    showToast(`Removed ${task.code}.`);
+    return true;
+  }
+
   function toggleTaskEod(taskId) {
     const task = state.tasks.find((t) => t.id === taskId);
     if (!task) return;
@@ -2485,6 +2505,9 @@
 
       const toggleEod = e.target.closest("[data-toggle-eod]");
       if (toggleEod) { toggleTaskEod(toggleEod.dataset.toggleEod); return; }
+
+      const delTaskBtn = e.target.closest("[data-delete-task]");
+      if (delTaskBtn) { e.stopPropagation(); deleteTask(delTaskBtn.dataset.deleteTask); return; }
 
       const drawerTrigger = e.target.closest("[data-open-drawer]");
       if (drawerTrigger) { openDrawer(drawerTrigger.dataset.openDrawer, drawerTrigger.dataset.id); return; }
