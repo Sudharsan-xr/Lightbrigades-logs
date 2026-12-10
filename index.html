@@ -216,8 +216,7 @@
               type="text"
               id="dq-title"
               autocomplete="off"
-              required
-              placeholder="Quick-assign a daily or separate task (e.g. Review client feedback, Fix login bug)..."
+              placeholder="Task title (or select a Module & leave blank to assign the module itself)..."
               aria-label="Quick task title"
             />
             <select id="dq-member" class="select-compact" aria-label="Assign to member"></select>
@@ -378,16 +377,19 @@
 
         <!-- PROJECTS VIEW -->
         <section class="view" id="view-projects">
-          <div class="view-header">
-            <div>
-              <h1>Projects &amp; Modules</h1>
-              <p class="subtitle">Organize projects, break them into modules with development lifecycles, assign multiple members, and link daily tasks.</p>
+          <div id="projects-list-wrap">
+            <div class="view-header">
+              <div>
+                <h1>Projects</h1>
+                <p class="subtitle">Click any project to inspect its modules, development lifecycles, assigned team, and tasks.</p>
+              </div>
+              <div class="view-header-actions">
+                <button class="btn btn-primary" id="projects-add-btn" type="button">+ New Project</button>
+              </div>
             </div>
-            <div class="view-header-actions">
-              <button class="btn btn-primary" id="projects-add-btn" type="button">+ New Project</button>
-            </div>
+            <div class="stack-list" id="projects-grid"></div>
           </div>
-          <div class="cards-grid" id="projects-grid"></div>
+          <div id="project-detail-view" hidden></div>
         </section>
 
         <!-- TEAM ROSTER VIEW -->

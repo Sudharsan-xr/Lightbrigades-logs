@@ -18,6 +18,7 @@
 
   const ui = {
     view: "overview",
+    selectedProjectId: null,
     dailyDate: todayIso(),
     taskMode: "table", // 'table' | 'board'
     search: "",
@@ -645,7 +646,7 @@
         const pOpenIssues = state.issues.filter((i) => i.projectId === p.id && i.status !== "Resolved").length;
         const ratio = pTasks.length ? Math.round((pDone / pTasks.length) * 100) : 0;
         return `
-          <div class="stack-row" data-filter-project="${esc(p.id)}">
+          <div class="stack-row" data-open-project="${esc(p.id)}">
             <div class="stack-row-top">
               <div class="project-chip">
                 <span class="color-dot" style="background:${esc(p.color || "#6366f1")}"></span>
@@ -1133,15 +1134,31 @@
     }).join("");
   }
 
-  // ---- Projects & Modules View ----
+  // ---- Projects List & Project Detail View ----
   function renderProjects() {
+    const listWrap = document.getElementById("projects-list-wrap");
+    const detailWrap = document.getElementById("project-detail-view");
     const grid = document.getElementById("projects-grid");
     const memberMap = new Map(state.members.map((m) => [m.id, m]));
 
+    if (ui.selectedProjectId) {
+      const proj = state.projects.find((p) => p.id === ui.selectedProjectId);
+      if (proj) {
+        listWrap.hidden = true;
+        detailWrap.hidden = false;
+        renderProjectDetail(proj, memberMap);
+        return;
+      }
+      ui.selectedProjectId = null;
+    }
+
+    listWrap.hidden = false;
+    detailWrap.hidden = true;
+
     if (!state.projects.length) {
       grid.innerHTML = `
-        <div class="panel empty-state" style="grid-column:1/-1">
-          <p>No projects created yet. Create a project and break it into modules with development lifecycles (or assign separate daily tasks anytime).</p>
+        <div class="panel empty-state">
+          <p>No projects created yet. Create a project, then click it to manage its modules and development lifecycles.</p>
           <button type="button" class="btn btn-primary btn-sm" id="projects-empty-add">+ New Project</button>
         </div>
       `;
@@ -1158,81 +1175,194 @@
       const lead = memberMap.get(p.leadId);
 
       return `
-        <article class="entity-card">
-          <div class="entity-card-header">
-            <div class="project-chip">
-              <span class="color-dot" style="width:11px;height:11px;background:${esc(p.color || "#6366f1")}"></span>
-              <h3 class="entity-card-title">${esc(p.name)}</h3>
-            </div>
-            <span class="badge ${statusBadgeClass(p.status)}">${esc(p.status)}</span>
-          </div>
-          <p class="entity-card-desc">${esc(p.description || "No description provided.")}</p>
-          <div>
-            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
-              <span style="color:var(--text-secondary)">Tasks Completed</span>
-              <strong>${pDone} / ${pTasks.length}</strong>
-            </div>
-            <div class="progress-bar-track">
-              <div class="progress-bar-fill ${progressBarClass(pRatio, p.status === "At Risk")}" style="width:${pRatio}%"></div>
-            </div>
-          </div>
-          <div class="entity-stats">
+        <article class="project-list-card" data-open-project="${esc(p.id)}">
+          <div class="project-list-top">
             <div>
-              <div class="entity-stat-label">Modules</div>
-              <div class="entity-stat-val">${pMods.length}</div>
+              <div class="project-chip" style="font-size:16px;font-weight:700">
+                <span class="color-dot" style="width:11px;height:11px;background:${esc(p.color || "#6366f1")}"></span>
+                <span>${esc(p.name)}</span>
+                <span class="badge ${statusBadgeClass(p.status)}">${esc(p.status)}</span>
+              </div>
+              ${p.description ? `<p class="entity-card-desc" style="margin-top:4px">${esc(p.description)}</p>` : ""}
             </div>
-            <div>
-              <div class="entity-stat-label">Open Issues</div>
-              <div class="entity-stat-val" style="color:${pIssues ? "var(--danger)" : "inherit"}">${pIssues}</div>
-            </div>
-            <div>
-              <div class="entity-stat-label">Target</div>
-              <div class="entity-stat-val" style="font-size:12.5px">${esc(p.targetDate || "—")}</div>
-            </div>
-          </div>
-
-          <div class="modules-box">
-            <div class="modules-box-header">
-              <span>Modules &amp; Lifecycles (${pMods.length})</span>
-              <button type="button" class="btn btn-secondary btn-sm" data-add-module="${esc(p.id)}">+ Module</button>
-            </div>
-            ${pMods.length ? pMods.map((mod) => {
-              const mTasks = state.tasks.filter((t) => t.moduleId === mod.id);
-              const mDone = mTasks.filter(isTaskCompleted).length;
-              return `
-                <div class="module-row">
-                  <div class="module-row-top">
-                    <div style="min-width:0;flex:1">
-                      <div style="font-weight:600;font-size:13px"><span class="mono-id">${esc(mod.code)}</span> ${esc(mod.name)}</div>
-                    </div>
-                    <select class="inline-select" data-inline-module-stage="${esc(mod.id)}" aria-label="Module lifecycle stage">
-                      ${LIFECYCLE_STAGES.map((st) => `<option value="${st}" ${mod.stage === st ? "selected" : ""}>${st}</option>`).join("")}
-                    </select>
-                  </div>
-                  ${renderLifecycleBar(mod.stage)}
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px">
-                    <div>${renderAssigneesCell(mod.assigneeIds || [], memberMap)}</div>
-                    <div style="display:flex;align-items:center;gap:4px">
-                      <span class="badge badge-neutral">${mDone}/${mTasks.length} tasks</span>
-                      <button type="button" class="btn btn-ghost btn-sm" data-add-module-task="${esc(mod.id)}" title="Assign daily task for this module">+ Task</button>
-                      <button type="button" class="btn btn-ghost btn-sm" data-edit-module="${esc(mod.id)}">Edit</button>
-                    </div>
-                  </div>
-                </div>
-              `;
-            }).join("") : `<div style="font-size:12px;color:var(--text-muted)">No modules yet. Add modules to track development lifecycles &amp; multi-person ownership.</div>`}
-          </div>
-
-          <div class="entity-card-footer">
-            <span style="font-size:12px;color:var(--text-muted)">Lead: ${esc(lead ? lead.name : "Unassigned")}</span>
-            <div style="display:flex;gap:6px">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn btn-primary btn-sm" data-open-project="${esc(p.id)}">Open Modules (${pMods.length}) →</button>
               <button type="button" class="btn btn-secondary btn-sm" data-filter-project="${esc(p.id)}">View Tasks</button>
               <button type="button" class="btn btn-ghost btn-sm" data-edit-project="${esc(p.id)}">Edit</button>
             </div>
           </div>
+
+          <div class="progress-bar-track">
+            <div class="progress-bar-fill ${progressBarClass(pRatio, p.status === "At Risk")}" style="width:${pRatio}%"></div>
+          </div>
+
+          <div class="project-list-metrics">
+            <span><strong>${pMods.length}</strong> module${pMods.length === 1 ? "" : "s"}</span>
+            <span>·</span>
+            <span><strong>${pDone} / ${pTasks.length}</strong> tasks done</span>
+            <span>·</span>
+            <span style="color:${pIssues ? "var(--danger)" : "inherit"}"><strong>${pIssues}</strong> open issue${pIssues === 1 ? "" : "s"}</span>
+            <span>·</span>
+            <span>Lead: <strong>${esc(lead ? lead.name : "Unassigned")}</strong></span>
+            ${p.targetDate ? `<span>· Target: <strong>${esc(p.targetDate)}</strong></span>` : ""}
+          </div>
         </article>
       `;
     }).join("");
+  }
+
+  function renderProjectDetail(proj, memberMap) {
+    const detailWrap = document.getElementById("project-detail-view");
+    const pMods = state.modules.filter((m) => m.projectId === proj.id);
+    const pTasks = state.tasks.filter((t) => t.projectId === proj.id);
+    const pDone = pTasks.filter(isTaskCompleted).length;
+    const pDeployed = pMods.filter((m) => m.stage === "Deployed").length;
+    const pIssues = state.issues.filter((i) => i.projectId === proj.id && i.status !== "Resolved").length;
+    const lead = memberMap.get(proj.leadId);
+
+    detailWrap.innerHTML = `
+      <div class="project-detail-wrap">
+        <div class="view-header">
+          <div>
+            <button type="button" class="btn btn-ghost btn-sm" id="proj-back-btn" style="margin-bottom:6px;padding-left:0">← Back to Projects</button>
+            <div class="project-chip" style="font-size:22px;font-weight:800">
+              <span class="color-dot" style="width:13px;height:13px;background:${esc(proj.color || "#6366f1")}"></span>
+              <span>${esc(proj.name)}</span>
+              <span class="badge ${statusBadgeClass(proj.status)}">${esc(proj.status)}</span>
+            </div>
+            <p class="subtitle">${esc(proj.description || "Manage modules, development lifecycles, assigned people, and daily tasks for this project.")} · Lead: ${esc(lead ? lead.name : "Unassigned")}${proj.targetDate ? ` · Target: ${esc(proj.targetDate)}` : ""}</p>
+          </div>
+          <div class="view-header-actions">
+            <button type="button" class="btn btn-secondary" data-edit-project="${esc(proj.id)}">Edit Project</button>
+            <button type="button" class="btn btn-secondary" id="proj-detail-add-task">+ Assign Task</button>
+            <button type="button" class="btn btn-primary" data-add-module="${esc(proj.id)}">+ Add Module</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Modules</div>
+            <div class="kpi-value">${pMods.length}</div>
+            <div class="kpi-sub">${pDeployed} deployed</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Project Tasks</div>
+            <div class="kpi-value">${pTasks.length}</div>
+            <div class="kpi-sub">${pDone} completed</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Open Tasks</div>
+            <div class="kpi-value">${pTasks.length - pDone}</div>
+            <div class="kpi-sub">Pending completion</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Open Issues</div>
+            <div class="kpi-value" style="color:${pIssues ? "var(--danger)" : "inherit"}">${pIssues}</div>
+            <div class="kpi-sub">Linked to project</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Target Date</div>
+            <div class="kpi-value" style="font-size:18px;margin-top:10px">${esc(proj.targetDate || "—")}</div>
+            <div class="kpi-sub">Lead: ${esc(lead ? lead.name : "Unassigned")}</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Modules &amp; Development Lifecycles (${pMods.length})</h2>
+            <button type="button" class="btn btn-primary btn-sm" data-add-module="${esc(proj.id)}">+ Add Module</button>
+          </div>
+          ${pMods.length ? `
+            <div class="stack-list">
+              ${pMods.map((mod) => {
+                const mTasks = pTasks.filter((t) => t.moduleId === mod.id);
+                const mDone = mTasks.filter(isTaskCompleted).length;
+                const assignees = (mod.assigneeIds || []).map((id) => memberMap.get(id)).filter(Boolean);
+                return `
+                  <div class="module-detail-card">
+                    <div class="module-detail-top">
+                      <div>
+                        <div style="font-size:15.5px;font-weight:700">
+                          <span class="mono-id">${esc(mod.code)}</span> ${esc(mod.name)}
+                        </div>
+                        ${mod.notes ? `<div style="font-size:12.5px;color:var(--text-muted);margin-top:2px">${esc(mod.notes)}</div>` : ""}
+                      </div>
+                      <div class="module-detail-actions">
+                        <select class="inline-select" data-inline-module-stage="${esc(mod.id)}" aria-label="Module lifecycle stage">
+                          ${LIFECYCLE_STAGES.map((st) => `<option value="${st}" ${mod.stage === st ? "selected" : ""}>${st}</option>`).join("")}
+                        </select>
+                        <button type="button" class="btn btn-primary btn-sm" data-quick-module-task="${esc(mod.id)}" title="Add this module itself as a Daily Task for Today">⚡ Add to Today's Tasks</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-add-module-task="${esc(mod.id)}" title="Open task form pre-filled with this module">+ Custom Task</button>
+                        <button type="button" class="btn btn-ghost btn-sm" data-edit-module="${esc(mod.id)}">Edit</button>
+                      </div>
+                    </div>
+                    ${renderLifecycleBar(mod.stage)}
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                        <span style="color:var(--text-muted)">Team:</span>
+                        ${assignees.length
+                          ? assignees.map((m) => `<span class="tag-chip"><span class="color-dot" style="display:inline-block;margin-right:5px;background:${esc(m.color || "#6366f1")}"></span>${esc(m.name)}</span>`).join("")
+                          : `<span style="color:var(--text-muted)">Unassigned</span>`}
+                      </div>
+                      <div style="display:flex;align-items:center;gap:10px;color:var(--text-muted)">
+                        <span><strong>${mDone}/${mTasks.length}</strong> tasks done</span>
+                        ${mod.targetDate ? `<span>Target: ${esc(mod.targetDate)}</span>` : ""}
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          ` : `
+            <div class="empty-state" style="padding:26px 12px">
+              <p>No modules added to this project yet. Add modules to track development lifecycles and multi-person ownership.</p>
+              <button type="button" class="btn btn-primary btn-sm" data-add-module="${esc(proj.id)}">+ Add First Module</button>
+            </div>
+          `}
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Project Tasks (${pTasks.length})</h2>
+            <button type="button" class="btn btn-ghost btn-sm" data-filter-project="${esc(proj.id)}">Open in All Tasks →</button>
+          </div>
+          ${pTasks.length ? `
+            <div class="stack-list">
+              ${pTasks.map((t) => {
+                const mod = t.moduleId ? state.modules.find((m) => m.id === t.moduleId) : null;
+                const eod = getTaskEod(t);
+                const done = isTaskCompleted(t);
+                return `
+                  <div class="daily-task-row ${done ? "is-completed" : ""}">
+                    <div class="daily-task-main">
+                      <button type="button" class="eod-toggle-btn ${done ? "checked" : ""}" data-toggle-eod="${esc(t.id)}" title="Toggle EOD Completed">✓</button>
+                      <div style="cursor:pointer" data-open-drawer="task" data-id="${esc(t.id)}">
+                        <span class="mono-id">${esc(t.code)}</span>
+                        <span style="font-weight:600;margin-left:6px;${done ? "text-decoration:line-through;opacity:0.75" : ""}">${esc(t.title)}</span>
+                        ${mod ? `<span class="badge ${statusBadgeClass(mod.stage)}" style="margin-left:6px;font-size:10.5px">${esc(mod.name)} · ${esc(mod.stage)}</span>` : ""}
+                      </div>
+                    </div>
+                    <div class="daily-task-controls">
+                      ${renderAssigneesCell(getTaskAssignees(t), memberMap)}
+                      <span class="badge ${statusBadgeClass(eod)}">EOD: ${esc(eod)}</span>
+                      <button type="button" class="btn btn-danger btn-sm" data-delete-task="${esc(t.id)}">Remove</button>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          ` : `<div style="font-size:13px;color:var(--text-muted)">No tasks linked to this project yet.</div>`}
+        </div>
+      </div>
+    `;
+
+    document.getElementById("proj-back-btn").addEventListener("click", () => {
+      ui.selectedProjectId = null;
+      renderProjects();
+    });
+    document.getElementById("proj-detail-add-task").addEventListener("click", () => {
+      openTaskModal(null, { projectId: proj.id });
+    });
   }
 
   // ---- Team Roster View ----
@@ -1879,8 +2009,9 @@
       ? defaults.assigneeIds
       : (defaults.assigneeId !== undefined ? (defaults.assigneeId ? [defaults.assigneeId] : []) : (ui.memberId !== "all" ? [ui.memberId] : []));
 
+    const defaultTitle = defaults.title !== undefined ? defaults.title : "";
     const t = editing || {
-      title: "",
+      title: defaultTitle,
       projectId: defaultProject,
       moduleId: defaultModule,
       assigneeIds: defaultAssignees,
@@ -2649,6 +2780,7 @@
 
   function switchView(viewName) {
     ui.view = viewName;
+    if (viewName === "projects") ui.selectedProjectId = null;
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.view === viewName);
     });
@@ -2715,14 +2847,21 @@
     document.getElementById("daily-quick-form").addEventListener("submit", (e) => {
       e.preventDefault();
       const titleInput = document.getElementById("dq-title");
-      const title = titleInput.value.trim();
-      if (!title) return;
       const moduleId = document.getElementById("dq-module").value;
+      const selectedMod = moduleId ? state.modules.find((m) => m.id === moduleId) : null;
+      let title = titleInput.value.trim();
+      if (!title && selectedMod) {
+        title = selectedMod.name;
+      }
+      if (!title) {
+        showToast("Enter a task title or select a module.");
+        titleInput.focus();
+        return;
+      }
       const memberSelVal = document.getElementById("dq-member").value;
       let assigneeIds = [];
       if (memberSelVal === "__MOD_ALL__" && moduleId) {
-        const mod = state.modules.find((m) => m.id === moduleId);
-        assigneeIds = mod ? [...mod.assigneeIds] : [];
+        assigneeIds = selectedMod ? [...selectedMod.assigneeIds] : [];
       } else if (memberSelVal) {
         assigneeIds = [memberSelVal];
       }
@@ -2750,7 +2889,7 @@
       });
       titleInput.value = "";
       commit();
-      showToast(`Assigned ${code} for ${ui.dailyDate}`);
+      showToast(`Assigned ${code} ("${title}") for ${ui.dailyDate}`);
     });
 
     // Tasks mode & filters
@@ -2879,17 +3018,69 @@
       const toggleEod = e.target.closest("[data-toggle-eod]");
       if (toggleEod) { toggleTaskEod(toggleEod.dataset.toggleEod); return; }
 
+      const editProjBtn = e.target.closest("[data-edit-project]");
+      if (editProjBtn) { openProjectModal(editProjBtn.dataset.editProject); return; }
+
+      const filterProj = e.target.closest("[data-filter-project]");
+      if (filterProj) { ui.projectId = filterProj.dataset.filterProject; switchView("tasks"); return; }
+
+      const openProjBtn = e.target.closest("[data-open-project]");
+      if (openProjBtn) {
+        ui.selectedProjectId = openProjBtn.dataset.openProject;
+        if (ui.view !== "projects") {
+          ui.view = "projects";
+          document.querySelectorAll(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === "projects"));
+          document.querySelectorAll(".view").forEach((sec) => sec.classList.toggle("active", sec.id === "view-projects"));
+          window.scrollTo(0, 0);
+        }
+        renderProjects();
+        return;
+      }
+
       const addModBtn = e.target.closest("[data-add-module]");
       if (addModBtn) { openModuleModal(null, addModBtn.dataset.addModule); return; }
 
       const editModBtn = e.target.closest("[data-edit-module]");
       if (editModBtn) { openModuleModal(editModBtn.dataset.editModule); return; }
 
+      const quickModTaskBtn = e.target.closest("[data-quick-module-task]");
+      if (quickModTaskBtn) {
+        const mod = state.modules.find((m) => m.id === quickModTaskBtn.dataset.quickModuleTask);
+        if (mod) {
+          const seq = state.meta.nextTaskSeq++;
+          const code = `TSK-${String(seq).padStart(3, "0")}`;
+          const today = todayIso();
+          const assigneeIds = [...(mod.assigneeIds || [])];
+          state.tasks.unshift({
+            id: uid("tsk"),
+            code,
+            title: mod.name,
+            assigneeIds,
+            assigneeId: assigneeIds[0] || "",
+            projectId: mod.projectId,
+            moduleId: mod.id,
+            priority: "Medium",
+            status: "To Do",
+            eodStatus: "Pending",
+            eodNote: "",
+            taskDate: today,
+            assignedDate: today,
+            dueDate: mod.targetDate || "",
+            notes: mod.notes || "",
+            logs: [],
+            updatedAt: nowStamp()
+          });
+          commit();
+          showToast(`Added ${code}: "${mod.name}" to Today's Tasks`);
+        }
+        return;
+      }
+
       const addModTaskBtn = e.target.closest("[data-add-module-task]");
       if (addModTaskBtn) {
         const mod = state.modules.find((m) => m.id === addModTaskBtn.dataset.addModuleTask);
         if (mod) {
-          openTaskModal(null, { projectId: mod.projectId, moduleId: mod.id, assigneeIds: mod.assigneeIds || [] });
+          openTaskModal(null, { title: mod.name, projectId: mod.projectId, moduleId: mod.id, assigneeIds: mod.assigneeIds || [] });
         }
         return;
       }
@@ -2905,9 +3096,6 @@
 
       const editIssueBtn = e.target.closest("[data-edit-issue]");
       if (editIssueBtn) { openIssueModal(editIssueBtn.dataset.editIssue); return; }
-
-      const editProjBtn = e.target.closest("[data-edit-project]");
-      if (editProjBtn) { openProjectModal(editProjBtn.dataset.editProject); return; }
 
       const editMemBtn = e.target.closest("[data-edit-member]");
       if (editMemBtn) { openMemberModal(editMemBtn.dataset.editMember); return; }
@@ -2925,9 +3113,6 @@
         }
         return;
       }
-
-      const filterProj = e.target.closest("[data-filter-project]");
-      if (filterProj) { ui.projectId = filterProj.dataset.filterProject; switchView("tasks"); return; }
 
       const filterMem = e.target.closest("[data-filter-member]");
       if (filterMem) { ui.memberId = filterMem.dataset.filterMember; switchView("tasks"); }
