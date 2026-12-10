@@ -2748,34 +2748,111 @@
   }
 
   function carryOverUnfinishedDay() {
-    const dayTasks = getDailyTasks(ui.dailyDate).filter((t) => !isTaskCompleted(t) && getTaskEod(t) !== "Carry Over");
-    if (!dayTasks.length) {
-      showToast("No unfinished tasks to carry over from this date.");
+    const allDayTasks = getDailyTasks(ui.dailyDate);
+    const unfinished = allDayTasks.filter((t) => !isTaskCompleted(t));
+    if (!unfinished.length) {
+      showToast(`No unfinished tasks on ${ui.dailyDate}.`);
       return;
     }
-    const nextDay = shiftDate(ui.dailyDate, 1);
-    if (!confirm(`Carry over ${dayTasks.length} unfinished task(s) from ${ui.dailyDate} to ${nextDay}?`)) return;
 
-    dayTasks.forEach((t) => {
-      t.eodStatus = "Carry Over";
-      t.updatedAt = nowStamp();
-      const seq = state.meta.nextTaskSeq++;
-      const code = `TSK-${String(seq).padStart(3, "0")}`;
-      state.tasks.unshift({
-        ...t,
-        id: uid("tsk"),
-        code,
-        taskDate: nextDay,
-        status: t.status === "Blocked" ? "Blocked" : "To Do",
-        eodStatus: "Pending",
-        eodNote: "",
-        notes: [t.notes, `Carried over from ${t.code} (${ui.dailyDate})`].filter(Boolean).join("\n"),
-        logs: [],
-        updatedAt: nowStamp()
+    const defaultNext = shiftDate(ui.dailyDate, 1);
+    const projectMap = new Map(state.projects.map((p) => [p.id, p]));
+    const alreadyCarried = (t, targetDate) =>
+      t.carriedToDate === targetDate ||
+      state.tasks.some((other) => other.carriedFromId === t.id && getTaskDate(other) === targetDate);
+
+    openModal(`Carry Over Unfinished (${ui.dailyDate})`, `
+      <form id="carryover-form" class="form-grid" autocomplete="off">
+        <div class="form-field">
+          <label for="co-target-date">Carry Over To Date</label>
+          <input id="co-target-date" type="date" required value="${esc(defaultNext)}" />
+        </div>
+        <div class="form-field" style="justify-content:flex-end">
+          <label class="checkbox-inline" style="margin-top:22px">
+            <input type="checkbox" id="co-switch-view" checked />
+            <span>Open target date after carry over</span>
+          </label>
+        </div>
+        <div class="form-field full">
+          <label>Select Unfinished Tasks to Carry Over (${unfinished.length})</label>
+          <div class="stack-list" style="max-height:240px;overflow-y:auto;padding-right:4px" id="co-task-list">
+            ${unfinished.map((t) => {
+              const proj = projectMap.get(t.projectId);
+              const eod = getTaskEod(t);
+              const dup = alreadyCarried(t, defaultNext);
+              return `
+                <label class="daily-task-row" style="cursor:pointer;padding:8px 10px">
+                  <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+                    <input type="checkbox" value="${esc(t.id)}" ${dup ? "" : "checked"} style="accent-color:var(--accent)" />
+                    <span class="mono-id">${esc(t.code)}</span>
+                    <span style="font-weight:600;font-size:13px">${esc(t.title)}</span>
+                    ${proj ? `<span class="tag-chip">${esc(proj.name)}</span>` : `<span class="tag-chip">Separate</span>`}
+                  </div>
+                  <span class="badge ${statusBadgeClass(eod)}">${dup ? "Already carried" : `EOD: ${esc(eod)}`}</span>
+                </label>
+              `;
+            }).join("")}
+          </div>
+        </div>
+        <div class="form-actions full">
+          <button type="button" class="btn btn-secondary" id="co-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Carry Over Selected →</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById("co-cancel").addEventListener("click", closeModal);
+    document.getElementById("carryover-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const targetDate = document.getElementById("co-target-date").value;
+      if (!targetDate) return;
+      if (targetDate === ui.dailyDate) {
+        showToast("Choose a different date to carry tasks over to.");
+        return;
+      }
+
+      const selectedIds = Array.from(document.querySelectorAll('#co-task-list input[type="checkbox"]:checked')).map((cb) => cb.value);
+      if (!selectedIds.length) {
+        showToast("Select at least one task to carry over.");
+        return;
+      }
+
+      let count = 0;
+      selectedIds.forEach((tid) => {
+        const t = state.tasks.find((x) => x.id === tid);
+        if (!t) return;
+        t.eodStatus = "Carry Over";
+        t.carriedToDate = targetDate;
+        t.updatedAt = nowStamp();
+
+        const seq = state.meta.nextTaskSeq++;
+        const code = `TSK-${String(seq).padStart(3, "0")}`;
+        const assigneeIds = [...getTaskAssignees(t)];
+        state.tasks.unshift({
+          ...t,
+          id: uid("tsk"),
+          code,
+          assigneeIds,
+          assigneeId: assigneeIds[0] || "",
+          taskDate: targetDate,
+          status: t.status === "Blocked" ? "Blocked" : "To Do",
+          eodStatus: "Pending",
+          eodNote: "",
+          carriedFromId: t.id,
+          carriedToDate: "",
+          notes: [t.notes, `Carried over from ${t.code} (${ui.dailyDate})`].filter(Boolean).join("\n"),
+          logs: [],
+          updatedAt: nowStamp()
+        });
+        count++;
       });
+
+      const shouldSwitch = document.getElementById("co-switch-view").checked;
+      closeModal();
+      if (shouldSwitch) ui.dailyDate = targetDate;
+      commit();
+      showToast(`Carried over ${count} task(s) to ${targetDate}.`);
     });
-    commit();
-    showToast(`Carried over ${dayTasks.length} task(s) to ${nextDay}.`);
   }
 
   function switchView(viewName) {
