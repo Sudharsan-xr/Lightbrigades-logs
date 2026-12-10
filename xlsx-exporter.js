@@ -287,14 +287,19 @@
   function statusStyle(status) {
     switch (status) {
       case "Done":
+      case "Completed":
       case "Resolved":
       case "Active":
-      case "Completed":
+      case "Deployed":
         return STYLES.BADGE_GREEN;
       case "In Progress":
       case "Investigating":
+      case "Development":
         return STYLES.BADGE_BLUE;
       case "Review":
+      case "Code Review":
+      case "QA / Testing":
+      case "Staging":
       case "On Hold":
       case "Medium":
       case "Carry Over":
@@ -366,9 +371,15 @@
   /**
    * Generates and downloads a formatted multi-sheet .xlsx workbook.
    */
-  function exportWorkbook({ projects, members, tasks, issues, checkins = [], filterSummary = "All Records" }) {
+  function getTaskAssigneeIds(task) {
+    if (Array.isArray(task.assigneeIds) && task.assigneeIds.length) return task.assigneeIds;
+    return task.assigneeId ? [task.assigneeId] : [];
+  }
+
+  function exportWorkbook({ projects, modules = [], members, tasks, issues, checkins = [], filterSummary = "All Records" }) {
     const todayStr = new Date().toISOString().slice(0, 10);
     const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const moduleMap = new Map(modules.map((m) => [m.id, m]));
     const memberMap = new Map(members.map((m) => [m.id, m]));
     const taskMap = new Map(tasks.map((t) => [t.id, t]));
 
@@ -405,7 +416,7 @@
     ];
 
     members.forEach((m, idx) => {
-      const mTasks = tasks.filter((t) => t.assigneeId === m.id);
+      const mTasks = tasks.filter((t) => getTaskAssigneeIds(t).includes(m.id));
       const mDone = mTasks.filter((t) => t.status === "Done" || t.eodStatus === "Completed").length;
       const mBlocked = mTasks.filter((t) => t.status === "Blocked" || t.eodStatus === "Blocked").length;
       const mOpen = Math.max(0, mTasks.length - mDone - mBlocked);
@@ -471,6 +482,7 @@
       "Task ID",
       "Task Date",
       "Project / Type",
+      "Module & Lifecycle",
       "Task Title",
       "Assigned To",
       "Role",
@@ -485,13 +497,16 @@
     const taskRows = [
       { height: 26, cells: taskHeaders.map((h) => ({ v: h, s: STYLES.HEADER })) }
     ];
-    const taskColMin = [11, 13, 20, 30, 18, 18, 12, 14, 15, 13, 11, 12, 46];
-    const taskColWidths = [11, 13, 22, 34, 18, 18, 12, 14, 15, 13, 11, 12, 50];
+    const taskColMin = [11, 13, 20, 24, 30, 20, 18, 12, 14, 15, 13, 11, 12, 46];
+    const taskColWidths = [11, 13, 22, 26, 34, 22, 18, 12, 14, 15, 13, 11, 12, 50];
 
     tasks.forEach((t, idx) => {
       const alt = idx % 2 === 1;
       const proj = projectMap.get(t.projectId);
-      const mem = memberMap.get(t.assigneeId);
+      const mod = t.moduleId ? moduleMap.get(t.moduleId) : null;
+      const assignees = getTaskAssigneeIds(t).map((id) => memberMap.get(id)).filter(Boolean);
+      const assigneeNames = assignees.length ? assignees.map((m) => m.name).join(", ") : "Unassigned";
+      const assigneeRoles = assignees.length ? [...new Set(assignees.map((m) => m.role).filter(Boolean))].join(", ") : "";
       const overdue = isOverdue(t, todayStr);
       const linkedOpenIssues = issues.filter((i) => i.taskId === t.id && i.status !== "Resolved").length;
       const eodOutcome = t.eodStatus || (t.status === "Done" ? "Completed" : "Pending");
@@ -500,9 +515,10 @@
         { v: t.code || t.id, s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
         { v: t.taskDate || t.assignedDate || "", s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
         { v: proj ? proj.name : "Separate Task", s: alt ? STYLES.BODY_ALT : STYLES.BODY },
+        { v: mod ? `${mod.name} (${mod.stage})` : "—", s: alt ? STYLES.BODY_ALT : STYLES.BODY },
         { v: t.title, s: alt ? STYLES.BODY_ALT : STYLES.BODY },
-        { v: mem ? mem.name : "Unassigned", s: alt ? STYLES.BODY_ALT : STYLES.BODY },
-        { v: mem ? (mem.role || "") : "", s: alt ? STYLES.BODY_ALT : STYLES.BODY },
+        { v: assigneeNames, s: alt ? STYLES.BODY_ALT : STYLES.BODY },
+        { v: assigneeRoles, s: alt ? STYLES.BODY_ALT : STYLES.BODY },
         { v: t.priority, s: statusStyle(t.priority) },
         { v: t.status, s: statusStyle(t.status) },
         { v: eodOutcome, s: statusStyle(eodOutcome) },
@@ -573,7 +589,29 @@
       });
     });
     refRows.push({ height: 14, cells: [] });
-    refRows.push({ height: 22, cells: [{ v: "Team Roster", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }] });
+    refRows.push({ height: 22, cells: [{ v: "Project Modules & Lifecycles", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }] });
+    refRows.push({ height: 24, cells: ["Module ID", "Project", "Module Name", "Lifecycle Stage", "Assigned Team", "Tasks (Done/Total)", "Notes"].map((h) => ({ v: h, s: STYLES.HEADER })) });
+    modules.forEach((mod, idx) => {
+      const alt = idx % 2 === 1;
+      const proj = projectMap.get(mod.projectId);
+      const assignees = (mod.assigneeIds || []).map((id) => memberMap.get(id)?.name).filter(Boolean).join(", ") || "Unassigned";
+      const mTasks = tasks.filter((t) => t.moduleId === mod.id);
+      const mDone = mTasks.filter((t) => t.status === "Done" || t.eodStatus === "Completed").length;
+      refRows.push({
+        height: 22,
+        cells: [
+          { v: mod.code || mod.id, s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
+          { v: proj ? proj.name : "—", s: alt ? STYLES.BODY_ALT : STYLES.BODY },
+          { v: mod.name, s: alt ? STYLES.BODY_ALT : STYLES.BODY },
+          { v: mod.stage || "Planning", s: statusStyle(mod.stage || "Planning") },
+          { v: assignees, s: alt ? STYLES.BODY_ALT : STYLES.BODY },
+          { v: `${mDone} / ${mTasks.length}`, s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
+          { v: mod.notes || "", s: alt ? STYLES.BODY_ALT : STYLES.BODY }
+        ]
+      });
+    });
+    refRows.push({ height: 14, cells: [] });
+    refRows.push({ height: 22, cells: [{ v: "Team Roster", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }] });
     refRows.push({ height: 24, cells: ["Name", "Role", "Contact / Handle", "Capacity (Tasks)", "Availability", "Skills & Notes"].map((h) => ({ v: h, s: STYLES.HEADER })) });
     members.forEach((m, idx) => {
       const alt = idx % 2 === 1;
@@ -653,7 +691,7 @@
         name: sanitizeSheetName("Projects & Team"),
         xml: buildSheetXml({
           rows: refRows,
-          colWidths: [26, 18, 24, 16, 16, 46]
+          colWidths: [18, 22, 24, 18, 26, 20, 42]
         })
       }
     ];
@@ -708,19 +746,23 @@
     return s;
   }
 
-  function exportTasksCsv({ projects, members, tasks, issues }) {
+  function exportTasksCsv({ projects, modules = [], members, tasks, issues }) {
     const todayStr = new Date().toISOString().slice(0, 10);
     const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const moduleMap = new Map(modules.map((m) => [m.id, m]));
     const memberMap = new Map(members.map((m) => [m.id, m]));
     const headers = [
-      "Task ID", "Task Date", "Project / Type", "Task Title", "Assigned To", "Role",
+      "Task ID", "Task Date", "Project / Type", "Module & Lifecycle", "Task Title", "Assigned To", "Role",
       "Priority", "Status", "EOD Outcome", "Due Date",
       "Overdue", "Open Issues", "EOD & Manager Notes"
     ];
     const lines = [headers.map(csvCell).join(",")];
     tasks.forEach((t) => {
       const proj = projectMap.get(t.projectId);
-      const mem = memberMap.get(t.assigneeId);
+      const mod = t.moduleId ? moduleMap.get(t.moduleId) : null;
+      const assignees = getTaskAssigneeIds(t).map((id) => memberMap.get(id)).filter(Boolean);
+      const assigneeNames = assignees.length ? assignees.map((m) => m.name).join(", ") : "Unassigned";
+      const assigneeRoles = assignees.length ? [...new Set(assignees.map((m) => m.role).filter(Boolean))].join(", ") : "";
       const openIssues = issues.filter((i) => i.taskId === t.id && i.status !== "Resolved").length;
       const eodOutcome = t.eodStatus || (t.status === "Done" ? "Completed" : "Pending");
       const notes = [t.eodNote ? `EOD: ${t.eodNote}` : "", formatLatestNotes(t)].filter(Boolean).join(" | ");
@@ -728,9 +770,10 @@
         t.code || t.id,
         t.taskDate || t.assignedDate || "",
         proj ? proj.name : "Separate Task",
+        mod ? `${mod.name} (${mod.stage})` : "",
         t.title,
-        mem ? mem.name : "Unassigned",
-        mem ? (mem.role || "") : "",
+        assigneeNames,
+        assigneeRoles,
         t.priority,
         t.status,
         eodOutcome,

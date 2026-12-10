@@ -222,6 +222,7 @@
             />
             <select id="dq-member" class="select-compact" aria-label="Assign to member"></select>
             <select id="dq-project" class="select-compact" aria-label="Project or separate task"></select>
+            <select id="dq-module" class="select-compact" aria-label="Module (optional)" hidden></select>
             <select id="dq-priority" class="select-compact" aria-label="Priority">
               <option value="Medium">Medium</option>
               <option value="High">High</option>
@@ -296,8 +297,8 @@
                   <tr>
                     <th style="width: 78px;">ID</th>
                     <th>Task &amp; Notes</th>
-                    <th style="width: 150px;">Project / Type</th>
-                    <th style="width: 145px;">Assigned To</th>
+                    <th style="width: 175px;">Project / Module</th>
+                    <th style="width: 155px;">Assigned To</th>
                     <th style="width: 96px;">Priority</th>
                     <th style="width: 132px;">Status</th>
                     <th style="width: 165px;">EOD Check</th>
@@ -379,8 +380,8 @@
         <section class="view" id="view-projects">
           <div class="view-header">
             <div>
-              <h1>Projects</h1>
-              <p class="subtitle">Organize workstreams, leads, target dates, and monitor automatic completion rollups.</p>
+              <h1>Projects &amp; Modules</h1>
+              <p class="subtitle">Organize projects, break them into modules with development lifecycles, assign multiple members, and link daily tasks.</p>
             </div>
             <div class="view-header-actions">
               <button class="btn btn-primary" id="projects-add-btn" type="button">+ New Project</button>
