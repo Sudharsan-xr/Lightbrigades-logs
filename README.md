@@ -1,20 +1,13 @@
-# lightbrigade's logs — Team & Project Command Center
+# lightbrigade's logs — Team, Daily EOD & Project Tracker
 
-A modern, single-manager web application for tracking your team, projects, assigned tasks, progress percentages, issues/blockers, and 1:1 check-in logs—with formatted multi-sheet Excel (`.xlsx`) and CSV extraction.
-
-## How to Open
-
-- **Option 1 (Recommended on Windows):** Double-click `start-tracker.bat` to launch the local server and open your browser at `http://localhost:8765/`.
-- **Option 2 (Direct File):** Double-click `index.html` in any modern browser.
+A modern, single-manager web application for assigning daily or separate tasks to your team, marking end-of-day (EOD) completion, tracking projects & issues, and extracting formatted Excel (`.xlsx`) and `.csv` sheets.
 
 ## Pages & Capabilities
 
-- **Overview:** Dynamic command center with live completion ring, onboarding checklist, status distribution chart, team workload summary, project health, and active alerts.
-- **Tasks & Progress:** Switch between **Table View** (inline status, `0–100%` sliders, quick percentage pills) and **Board View** (drag-and-drop Kanban columns). Click any task to log timestamped check-in notes.
-- **Issues & Blockers:** Track risks, bugs, and bottlenecks linked to projects and tasks.
-- **Projects:** Manage project leads, target dates, statuses, and automatic progress rollups.
-- **Manage Team:**
-  - **Team Roster:** Add/edit team members with roles, skills tags, weekly task capacity targets, and availability.
-  - **Workload & Capacity:** Spot over-capacity members and reassign tasks in one click.
-  - **1:1 & Team Logs:** Record standup, 1:1, feedback, and blocker notes with next actions.
-- **Formatted Sheet Extraction (`.xlsx` & `.csv`):** Exports a 5-sheet Excel workbook (`Executive Summary`, `Tasks & Progress`, `Issues & Blockers`, `1-1 & Team Logs`, `Projects & Team`) with styled headers, frozen top rows, auto-filters, and color badges.
+- **Overview:** Live completion count, daily task pulse, onboarding steps, status breakdown, team completion counts, and project health.
+- **Daily Tasks & EOD:** Date-based daily tracker with a one-line quick-assign bar for daily or separate ad-hoc tasks, one-click `✓` EOD completion toggles, EOD outcome selector (`Pending`, `Completed`, `Carry Over`, `Blocked`), inline EOD notes, `Carry Over Unfinished →` to tomorrow, and single-day `.xlsx` export.
+- **All Tasks:** Table and drag-and-drop Kanban Board views across daily, separate, and project tasks.
+- **Issues & Blockers:** Track blockers, bugs, and dependencies with severity and resolution notes.
+- **Projects:** Manage project leads, target dates, and task completion counts.
+- **Manage Team:** **Team Roster**, **Workload & Capacity** (with one-click task reassignment), and **1:1 & Team Logs**.
+- **Sheet Extraction (`.xlsx` & `.csv`):** Exports a 5-sheet Excel workbook (`Executive Summary`, `Tasks & EOD`, `Issues & Blockers`, `1-1 & Team Logs`, `Projects & Team`) with styled headers, frozen top rows, auto-filters, and color badges.

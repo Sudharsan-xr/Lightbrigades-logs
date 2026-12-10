@@ -32,11 +32,18 @@
             </span>
             <span>Overview</span>
           </button>
+          <button class="nav-item" data-view="daily" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg>
+            </span>
+            <span>Daily Tasks &amp; EOD</span>
+            <span class="nav-badge" id="nav-daily-count">0</span>
+          </button>
           <button class="nav-item" data-view="tasks" type="button">
             <span class="nav-icon" aria-hidden="true">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
             </span>
-            <span>Tasks &amp; Progress</span>
+            <span>All Tasks</span>
             <span class="nav-badge" id="nav-tasks-count">0</span>
           </button>
           <button class="nav-item" data-view="issues" type="button">
@@ -184,12 +191,54 @@
           </div>
         </section>
 
-        <!-- TASKS VIEW -->
+        <!-- DAILY TASKS & EOD VIEW -->
+        <section class="view" id="view-daily">
+          <div class="view-header">
+            <div>
+              <h1>Daily Tasks &amp; EOD Check</h1>
+              <p class="subtitle">Assign daily or separate ad-hoc tasks anytime and mark whether each task was completed at EOD.</p>
+            </div>
+            <div class="view-header-actions">
+              <div class="date-nav">
+                <button type="button" class="btn btn-secondary btn-sm" id="daily-prev-day" title="Previous day">←</button>
+                <input type="date" id="daily-date-picker" class="select-compact" aria-label="Select date" />
+                <button type="button" class="btn btn-secondary btn-sm" id="daily-today-btn">Today</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="daily-next-day" title="Next day">→</button>
+              </div>
+              <button type="button" class="btn btn-secondary" id="daily-carryover-btn" title="Copy unfinished tasks from this day to tomorrow">Carry Over Unfinished →</button>
+              <button type="button" class="btn btn-primary" id="daily-export-xlsx">Export Day .xlsx</button>
+            </div>
+          </div>
+
+          <form class="quick-assign-bar" id="daily-quick-form">
+            <input
+              type="text"
+              id="dq-title"
+              required
+              placeholder="Quick-assign a daily or separate task (e.g. Review client feedback, Fix login bug)..."
+              aria-label="Quick task title"
+            />
+            <select id="dq-member" class="select-compact" aria-label="Assign to member"></select>
+            <select id="dq-project" class="select-compact" aria-label="Project or separate task"></select>
+            <select id="dq-priority" class="select-compact" aria-label="Priority">
+              <option value="Medium">Medium</option>
+              <option value="High">High</option>
+              <option value="Critical">Critical</option>
+              <option value="Low">Low</option>
+            </select>
+            <button type="submit" class="btn btn-primary">+ Assign</button>
+          </form>
+
+          <div class="kpi-grid" id="daily-kpis"></div>
+          <div id="daily-groups" class="stack-list"></div>
+        </section>
+
+        <!-- ALL TASKS VIEW -->
         <section class="view" id="view-tasks">
           <div class="view-header">
             <div>
-              <h1>Tasks &amp; Progress</h1>
-              <p class="subtitle">Assign work, track completion percentages, switch between Table &amp; Dynamic Board, or log notes.</p>
+              <h1>All Tasks</h1>
+              <p class="subtitle">Daily tasks, separate ad-hoc tasks, and project tasks — mark completion status, EOD outcome, or switch to Board view.</p>
             </div>
             <div class="view-header-actions">
               <div class="segmented" role="group" aria-label="Tasks layout mode">
@@ -212,6 +261,12 @@
               <button class="pill" data-status="Done" type="button">Done</button>
             </div>
             <div class="filter-controls">
+              <select id="task-scope-filter" class="select-compact" aria-label="Filter by task type">
+                <option value="all">All Task Types</option>
+                <option value="today">Today's Tasks</option>
+                <option value="separate">Separate (No Project)</option>
+                <option value="project">Project Tasks Only</option>
+              </select>
               <select id="task-priority-filter" class="select-compact" aria-label="Filter by priority">
                 <option value="all">All Priorities</option>
                 <option value="Critical">Critical</option>
@@ -224,9 +279,8 @@
                 <span>Overdue only</span>
               </label>
               <select id="task-sort" class="select-compact" aria-label="Sort tasks">
+                <option value="taskDateDesc">Sort: Task Date (Newest)</option>
                 <option value="dueDate">Sort: Due Date</option>
-                <option value="progressDesc">Sort: Progress (High→Low)</option>
-                <option value="progressAsc">Sort: Progress (Low→High)</option>
                 <option value="priority">Sort: Priority</option>
                 <option value="updated">Sort: Recently Updated</option>
               </select>
@@ -239,13 +293,13 @@
                 <thead>
                   <tr>
                     <th style="width: 78px;">ID</th>
-                    <th>Task &amp; Latest Note</th>
-                    <th style="width: 145px;">Project</th>
+                    <th>Task &amp; Notes</th>
+                    <th style="width: 150px;">Project / Type</th>
                     <th style="width: 145px;">Assigned To</th>
                     <th style="width: 96px;">Priority</th>
                     <th style="width: 132px;">Status</th>
-                    <th style="width: 185px;">Progress</th>
-                    <th style="width: 112px;">Due Date</th>
+                    <th style="width: 165px;">EOD Check</th>
+                    <th style="width: 112px;">Task Date</th>
                     <th style="width: 70px;">Issues</th>
                     <th style="width: 95px; text-align: right;">Actions</th>
                   </tr>

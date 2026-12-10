@@ -5,17 +5,20 @@
   const THEME_KEY = "lightbrigades_theme_v1";
   const COLORS = ["#6366f1", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"];
   const TASK_STATUSES = ["To Do", "In Progress", "Review", "Blocked", "Done"];
+  const EOD_STATUSES = ["Pending", "Completed", "Carry Over", "Blocked"];
 
   const ui = {
     view: "overview",
+    dailyDate: todayIso(),
     taskMode: "table", // 'table' | 'board'
     search: "",
     projectId: "all",
     memberId: "all",
     taskStatus: "all",
+    taskScope: "all", // 'all' | 'today' | 'separate' | 'project'
     taskPriority: "all",
     taskOverdueOnly: false,
-    taskSort: "dueDate",
+    taskSort: "taskDateDesc",
     issueStatus: "all",
     issueSeverity: "all",
     checkinType: "all",
@@ -35,10 +38,14 @@
     return `${d.toISOString().slice(0, 10)} ${d.toTimeString().slice(0, 5)}`;
   }
 
-  function shiftDays(days) {
-    const d = new Date();
+  function shiftDate(baseIso, days) {
+    const parts = String(baseIso || todayIso()).split("-").map(Number);
+    const d = new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1);
     d.setDate(d.getDate() + days);
-    return d.toISOString().slice(0, 10);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
   }
 
   function uid(prefix) {
@@ -61,7 +68,22 @@
   }
 
   function isOverdue(task) {
-    return Boolean(task.dueDate && task.status !== "Done" && task.dueDate < todayIso());
+    return Boolean(task.dueDate && task.status !== "Done" && task.eodStatus !== "Completed" && task.dueDate < todayIso());
+  }
+
+  function isTaskCompleted(task) {
+    return task.status === "Done" || task.eodStatus === "Completed";
+  }
+
+  function getTaskDate(task) {
+    return task.taskDate || task.assignedDate || todayIso();
+  }
+
+  function getTaskEod(task) {
+    if (task.eodStatus) return task.eodStatus;
+    if (task.status === "Done") return "Completed";
+    if (task.status === "Blocked") return "Blocked";
+    return "Pending";
   }
 
   function priorityRank(p) {
@@ -107,6 +129,15 @@
     };
   }
 
+  function normalizeTasks(tasks) {
+    return tasks.map((t) => ({
+      ...t,
+      taskDate: t.taskDate || t.assignedDate || todayIso(),
+      eodStatus: t.eodStatus || (t.status === "Done" ? "Completed" : t.status === "Blocked" ? "Blocked" : "Pending"),
+      eodNote: t.eodNote || ""
+    }));
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -114,6 +145,7 @@
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.tasks) && Array.isArray(parsed.projects)) {
           parsed.members = Array.isArray(parsed.members) ? parsed.members : [];
+          parsed.tasks = normalizeTasks(parsed.tasks);
           parsed.issues = Array.isArray(parsed.issues) ? parsed.issues : [];
           parsed.checkins = Array.isArray(parsed.checkins) ? parsed.checkins : [];
           parsed.meta = parsed.meta || { nextTaskSeq: 1, nextIssueSeq: 1, nextLogSeq: 1 };
@@ -147,8 +179,28 @@
   }
 
   // ---- Filtering ----
+  function getDailyTasks(dateStr = ui.dailyDate) {
+    const q = ui.search.trim().toLowerCase();
+    const projectMap = new Map(state.projects.map((p) => [p.id, p]));
+    const memberMap = new Map(state.members.map((m) => [m.id, m]));
+
+    return state.tasks.filter((t) => {
+      if (getTaskDate(t) !== dateStr) return false;
+      if (ui.projectId !== "all" && t.projectId !== ui.projectId) return false;
+      if (ui.memberId !== "all" && t.assigneeId !== ui.memberId) return false;
+      if (q) {
+        const projName = projectMap.get(t.projectId)?.name || "Separate Task";
+        const memName = memberMap.get(t.assigneeId)?.name || "";
+        const haystack = `${t.code} ${t.title} ${t.notes || ""} ${t.eodNote || ""} ${projName} ${memName}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    }).sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
+  }
+
   function getFilteredTasks() {
     const q = ui.search.trim().toLowerCase();
+    const today = todayIso();
     const projectMap = new Map(state.projects.map((p) => [p.id, p]));
     const memberMap = new Map(state.members.map((m) => [m.id, m]));
 
@@ -157,23 +209,28 @@
       if (ui.memberId !== "all" && t.assigneeId !== ui.memberId) return false;
       if (ui.taskStatus !== "all" && t.status !== ui.taskStatus) return false;
       if (ui.taskPriority !== "all" && t.priority !== ui.taskPriority) return false;
+      if (ui.taskScope === "today" && getTaskDate(t) !== today) return false;
+      if (ui.taskScope === "separate" && t.projectId) return false;
+      if (ui.taskScope === "project" && !t.projectId) return false;
       if (ui.taskOverdueOnly && !isOverdue(t)) return false;
       if (q) {
-        const projName = projectMap.get(t.projectId)?.name || "";
+        const projName = projectMap.get(t.projectId)?.name || "Separate Task";
         const memName = memberMap.get(t.assigneeId)?.name || "";
         const logText = (t.logs || []).map((l) => l.text).join(" ");
-        const haystack = `${t.code} ${t.title} ${t.notes || ""} ${projName} ${memName} ${logText}`.toLowerCase();
+        const haystack = `${t.code} ${t.title} ${t.notes || ""} ${t.eodNote || ""} ${projName} ${memName} ${logText}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
     });
 
     filtered.sort((a, b) => {
-      if (ui.taskSort === "progressDesc") return (b.progress || 0) - (a.progress || 0);
-      if (ui.taskSort === "progressAsc") return (a.progress || 0) - (b.progress || 0);
+      if (ui.taskSort === "dueDate") {
+        return (a.dueDate || "9999-12-31").localeCompare(b.dueDate || "9999-12-31");
+      }
       if (ui.taskSort === "priority") return priorityRank(a.priority) - priorityRank(b.priority);
       if (ui.taskSort === "updated") return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
-      return (a.dueDate || "9999-12-31").localeCompare(b.dueDate || "9999-12-31");
+      // Default: taskDateDesc
+      return getTaskDate(b).localeCompare(getTaskDate(a));
     });
 
     return filtered;
@@ -232,6 +289,7 @@
   function statusBadgeClass(status) {
     switch (status) {
       case "Done":
+      case "Completed":
       case "Resolved":
       case "Active":
       case "Available":
@@ -244,6 +302,7 @@
       case "Standup":
         return "badge-info";
       case "Review":
+      case "Carry Over":
       case "At Risk":
       case "On Hold":
       case "Busy":
@@ -264,10 +323,14 @@
     return "status-" + String(status || "").toLowerCase().replace(/\s+/g, "-");
   }
 
-  function progressBarClass(pct, status) {
-    if (status === "Blocked") return "fill-danger";
-    if (pct >= 100 || status === "Done") return "fill-success";
-    if (pct < 35) return "fill-warning";
+  function selectEodClass(eod) {
+    return "eod-" + String(eod || "Pending").toLowerCase().replace(/\s+/g, "-");
+  }
+
+  function progressBarClass(ratioPct, isBlocked) {
+    if (isBlocked) return "fill-danger";
+    if (ratioPct >= 100) return "fill-success";
+    if (ratioPct < 35) return "fill-warning";
     return "";
   }
 
@@ -277,6 +340,7 @@
     syncSidebarBadges();
 
     if (ui.view === "overview") renderOverview();
+    if (ui.view === "daily") renderDaily();
     if (ui.view === "tasks") renderTasks();
     if (ui.view === "issues") renderIssues();
     if (ui.view === "projects") renderProjects();
@@ -288,6 +352,9 @@
   }
 
   function syncSidebarBadges() {
+    const today = todayIso();
+    const todayPending = state.tasks.filter((t) => getTaskDate(t) === today && !isTaskCompleted(t)).length;
+    document.getElementById("nav-daily-count").textContent = todayPending;
     document.getElementById("nav-tasks-count").textContent = state.tasks.length;
     document.getElementById("nav-issues-count").textContent = state.issues.filter((i) => i.status !== "Resolved").length;
     document.getElementById("nav-projects-count").textContent = state.projects.length;
@@ -317,31 +384,32 @@
     const projects = getScopedProjects();
     const members = getScopedMembers();
 
+    const today = todayIso();
+    const todayTasks = tasks.filter((t) => getTaskDate(t) === today);
+    const todayDone = todayTasks.filter(isTaskCompleted).length;
+
     const totalTasks = tasks.length;
-    const doneTasks = tasks.filter((t) => t.status === "Done").length;
-    const blockedTasks = tasks.filter((t) => t.status === "Blocked").length;
+    const doneTasks = tasks.filter(isTaskCompleted).length;
+    const blockedTasks = tasks.filter((t) => t.status === "Blocked" || getTaskEod(t) === "Blocked").length;
     const overdueTasks = tasks.filter(isOverdue).length;
-    const avgProgress = totalTasks
-      ? Math.round(tasks.reduce((s, t) => s + (Number(t.progress) || 0), 0) / totalTasks)
-      : 0;
+    const completionRatio = totalTasks ? Math.round((doneTasks / totalTasks) * 100) : 0;
     const openIssues = issues.filter((i) => i.status !== "Resolved");
 
-    // Hero Card with dynamic onboarding checklist & SVG completion ring
     const hasTeam = state.members.length > 0;
     const hasProjects = state.projects.length > 0;
     const hasTasks = state.tasks.length > 0;
     const radius = 26;
     const circ = 2 * Math.PI * radius;
-    const dashOffset = circ - (avgProgress / 100) * circ;
+    const dashOffset = circ - (completionRatio / 100) * circ;
 
     document.getElementById("overview-hero").innerHTML = `
       <div class="hero-left">
         <div class="hero-eyebrow">lightbrigade's logs · ${new Date().toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}</div>
-        <h1 class="hero-title">${hasTeam || hasProjects ? "Team & Project Pulse" : "Welcome to lightbrigade's logs"}</h1>
+        <h1 class="hero-title">${hasTeam || hasProjects || hasTasks ? "Team & Daily EOD Pulse" : "Welcome to lightbrigade's logs"}</h1>
         <p class="hero-desc">${
           hasTasks
-            ? `Tracking ${totalTasks} assigned task${totalTasks === 1 ? "" : "s"} across ${projects.length} project${projects.length === 1 ? "" : "s"} and ${members.length} team member${members.length === 1 ? "" : "s"}.`
-            : "Your workspace is clean and ready. Add your team members, create a project, and start assigning tasks."
+            ? `Today: ${todayDone} of ${todayTasks.length} daily task${todayTasks.length === 1 ? "" : "s"} completed · Total: ${doneTasks} of ${totalTasks} tasks done.`
+            : "Your workspace is clean and ready. Add your team, assign daily or separate tasks anytime, and mark EOD completion."
         }</p>
         <div class="hero-steps">
           <button type="button" class="step-chip ${hasTeam ? "done" : ""}" id="hero-step-team">
@@ -350,11 +418,11 @@
           </button>
           <button type="button" class="step-chip ${hasProjects ? "done" : ""}" id="hero-step-proj">
             <span>${hasProjects ? "✓" : "2."}</span>
-            <span>${hasProjects ? `${state.projects.length} Project${state.projects.length === 1 ? "" : "s"}` : "Create a Project"}</span>
+            <span>${hasProjects ? `${state.projects.length} Project${state.projects.length === 1 ? "" : "s"}` : "Create Project (Optional)"}</span>
           </button>
-          <button type="button" class="step-chip ${hasTasks ? "done" : ""}" id="hero-step-task">
+          <button type="button" class="step-chip ${hasTasks ? "done" : ""}" id="hero-step-daily">
             <span>${hasTasks ? "✓" : "3."}</span>
-            <span>${hasTasks ? `${state.tasks.length} Task${state.tasks.length === 1 ? "" : "s"} Logged` : "Assign First Task"}</span>
+            <span>${hasTasks ? "Open Daily EOD Tracker" : "Assign Daily Task"}</span>
           </button>
         </div>
       </div>
@@ -370,8 +438,8 @@
           <circle class="ring-fill" cx="33" cy="33" r="${radius}" stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${dashOffset.toFixed(2)}"/>
         </svg>
         <div>
-          <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em">${avgProgress}%</div>
-          <div style="font-size:12px;color:var(--text-muted)">Overall Progress</div>
+          <div style="font-size:21px;font-weight:800;letter-spacing:-0.02em">${doneTasks} / ${totalTasks}</div>
+          <div style="font-size:12px;color:var(--text-muted)">Tasks Completed</div>
           <button type="button" class="btn btn-primary btn-sm" id="hero-export-btn" style="margin-top:6px">⬇ Extract .xlsx</button>
         </div>
       </div>
@@ -379,30 +447,30 @@
 
     document.getElementById("hero-step-team").addEventListener("click", () => openMemberModal());
     document.getElementById("hero-step-proj").addEventListener("click", () => openProjectModal());
-    document.getElementById("hero-step-task").addEventListener("click", () => openTaskModal());
+    document.getElementById("hero-step-daily").addEventListener("click", () => switchView("daily"));
     document.getElementById("hero-export-btn").addEventListener("click", exportFullWorkbook);
 
     // KPI Cards
     document.getElementById("overview-kpis").innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Today's Tasks</div>
+        <div class="kpi-value">${todayTasks.length}</div>
+        <div class="kpi-sub">${todayDone} completed EOD</div>
+      </div>
       <div class="kpi-card">
         <div class="kpi-label">Team Members</div>
         <div class="kpi-value">${members.length}</div>
         <div class="kpi-sub">Active roster</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Assigned Tasks</div>
-        <div class="kpi-value">${totalTasks}</div>
-        <div class="kpi-sub">${doneTasks} completed</div>
+        <div class="kpi-label">Completed</div>
+        <div class="kpi-value" style="color:var(--success)">${doneTasks}</div>
+        <div class="kpi-sub">Out of ${totalTasks} total tasks</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Blocked Tasks</div>
-        <div class="kpi-value" style="color:${blockedTasks ? "var(--danger)" : "inherit"}">${blockedTasks}</div>
-        <div class="kpi-sub">Need unblocking</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Overdue</div>
-        <div class="kpi-value" style="color:${overdueTasks ? "var(--danger)" : "inherit"}">${overdueTasks}</div>
-        <div class="kpi-sub">Past due date</div>
+        <div class="kpi-label">Blocked / Overdue</div>
+        <div class="kpi-value" style="color:${(blockedTasks + overdueTasks) ? "var(--danger)" : "inherit"}">${blockedTasks + overdueTasks}</div>
+        <div class="kpi-sub">${blockedTasks} blocked · ${overdueTasks} overdue</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Open Issues</div>
@@ -421,25 +489,25 @@
     };
     const chartContainer = document.getElementById("overview-status-chart");
     if (!totalTasks) {
-      chartContainer.innerHTML = `<div class="empty-state" style="padding:24px 10px"><p>Assign tasks to see live status distribution.</p></div>`;
+      chartContainer.innerHTML = `<div class="empty-state" style="padding:24px 10px"><p>Assign tasks to see live status breakdown.</p></div>`;
     } else {
       chartContainer.innerHTML = `<div class="chart-bars">` +
         TASK_STATUSES.map((st) => {
           const count = tasks.filter((t) => t.status === st).length;
-          const pct = Math.round((count / totalTasks) * 100);
+          const widthPct = Math.round((count / totalTasks) * 100);
           return `
             <div class="chart-bar-row">
               <span style="font-weight:600;color:var(--text-secondary)">${st}</span>
               <div class="chart-bar-track">
-                <div class="chart-bar-fill" style="width:${pct}%;background:${chartColors[st]}"></div>
+                <div class="chart-bar-fill" style="width:${widthPct}%;background:${chartColors[st]}"></div>
               </div>
-              <span class="progress-pct">${count} (${pct}%)</span>
+              <span class="progress-pct">${count}</span>
             </div>
           `;
         }).join("") + `</div>`;
     }
 
-    // Team list
+    // Team list (Task Counts, no %)
     const teamContainer = document.getElementById("overview-team-list");
     if (!members.length) {
       teamContainer.innerHTML = `
@@ -447,14 +515,13 @@
           <p>No team members added yet.</p>
           <button type="button" class="btn btn-primary btn-sm" id="ov-add-member">+ Add Team Member</button>
         </div>`;
-      const btn = document.getElementById("ov-add-member");
-      if (btn) btn.addEventListener("click", () => openMemberModal());
+      document.getElementById("ov-add-member")?.addEventListener("click", () => openMemberModal());
     } else {
       teamContainer.innerHTML = members.map((m) => {
         const mTasks = state.tasks.filter((t) => t.assigneeId === m.id);
-        const mDone = mTasks.filter((t) => t.status === "Done").length;
-        const mBlocked = mTasks.filter((t) => t.status === "Blocked").length;
-        const mAvg = mTasks.length ? Math.round(mTasks.reduce((s, t) => s + (Number(t.progress) || 0), 0) / mTasks.length) : 0;
+        const mDone = mTasks.filter(isTaskCompleted).length;
+        const mBlocked = mTasks.filter((t) => t.status === "Blocked" || getTaskEod(t) === "Blocked").length;
+        const ratio = mTasks.length ? Math.round((mDone / mTasks.length) * 100) : 0;
         return `
           <div class="stack-row" data-filter-member="${esc(m.id)}">
             <div class="stack-row-top">
@@ -465,15 +532,15 @@
                   <div style="font-size:11.5px;color:var(--text-muted)">${esc(m.role || "Team Member")}</div>
                 </div>
               </div>
-              <span class="progress-pct">${mAvg}%</span>
+              <span class="badge ${mDone === mTasks.length && mTasks.length ? "badge-success" : "badge-neutral"}">${mDone}/${mTasks.length} done</span>
             </div>
             <div class="progress-bar-track">
-              <div class="progress-bar-fill ${progressBarClass(mAvg)}" style="width:${mAvg}%"></div>
+              <div class="progress-bar-fill ${progressBarClass(ratio, mBlocked > 0)}" style="width:${ratio}%"></div>
             </div>
             <div class="stack-row-meta">
               <span>${mTasks.length} assigned</span>
               <span>·</span>
-              <span>${mDone} done</span>
+              <span>${mTasks.length - mDone} open</span>
               ${mBlocked ? `<span>· <strong style="color:var(--danger)">${mBlocked} blocked</strong></span>` : ""}
             </div>
           </div>
@@ -489,13 +556,13 @@
           <p>No projects created yet.</p>
           <button type="button" class="btn btn-secondary btn-sm" id="ov-add-proj">+ Create Project</button>
         </div>`;
-      const btn = document.getElementById("ov-add-proj");
-      if (btn) btn.addEventListener("click", () => openProjectModal());
+      document.getElementById("ov-add-proj")?.addEventListener("click", () => openProjectModal());
     } else {
       projContainer.innerHTML = projects.map((p) => {
         const pTasks = state.tasks.filter((t) => t.projectId === p.id);
-        const pAvg = pTasks.length ? Math.round(pTasks.reduce((s, t) => s + (Number(t.progress) || 0), 0) / pTasks.length) : 0;
+        const pDone = pTasks.filter(isTaskCompleted).length;
         const pOpenIssues = state.issues.filter((i) => i.projectId === p.id && i.status !== "Resolved").length;
+        const ratio = pTasks.length ? Math.round((pDone / pTasks.length) * 100) : 0;
         return `
           <div class="stack-row" data-filter-project="${esc(p.id)}">
             <div class="stack-row-top">
@@ -506,12 +573,10 @@
               <span class="badge ${statusBadgeClass(p.status)}">${esc(p.status)}</span>
             </div>
             <div class="progress-bar-track">
-              <div class="progress-bar-fill ${progressBarClass(pAvg, p.status === "At Risk" ? "Blocked" : "")}" style="width:${pAvg}%"></div>
+              <div class="progress-bar-fill ${progressBarClass(ratio, p.status === "At Risk")}" style="width:${ratio}%"></div>
             </div>
             <div class="stack-row-meta">
-              <span><strong>${pAvg}%</strong> avg progress</span>
-              <span>·</span>
-              <span>${pTasks.length} tasks</span>
+              <span><strong>${pDone}/${pTasks.length}</strong> tasks done</span>
               <span>·</span>
               <span>${pOpenIssues} open issues</span>
             </div>
@@ -520,12 +585,12 @@
       }).join("");
     }
 
-    // Alerts list (Open Issues + Urgent Tasks)
+    // Alerts list (Open Issues + Priority Tasks)
     const alertsContainer = document.getElementById("overview-alerts-list");
     const projectMap = new Map(state.projects.map((p) => [p.id, p]));
     const items = [
       ...openIssues.slice(0, 3).map((iss) => ({ kind: "issue", item: iss })),
-      ...tasks.filter((t) => t.status !== "Done").sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority)).slice(0, 3).map((t) => ({ kind: "task", item: t }))
+      ...tasks.filter((t) => !isTaskCompleted(t)).sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority)).slice(0, 3).map((t) => ({ kind: "task", item: t }))
     ];
     if (!items.length) {
       alertsContainer.innerHTML = `<div class="empty-state" style="padding:22px 10px"><p>No open issues or pending tasks.</p></div>`;
@@ -546,16 +611,17 @@
             </div>
           `;
         }
+        const eod = getTaskEod(item);
         return `
           <div class="stack-row" data-open-drawer="task" data-id="${esc(item.id)}">
             <div class="stack-row-top">
               <span class="stack-row-title"><span class="mono-id">${esc(item.code)}</span> ${esc(item.title)}</span>
-              <span class="badge ${statusBadgeClass(item.status)}">${esc(item.status)} · ${Number(item.progress) || 0}%</span>
+              <span class="badge ${statusBadgeClass(eod)}">EOD: ${esc(eod)}</span>
             </div>
             <div class="stack-row-meta">
               <span class="badge ${statusBadgeClass(item.priority)}">${esc(item.priority)}</span>
-              <span>${esc(proj ? proj.name : "Unassigned")}</span>
-              ${item.dueDate ? `<span class="${isOverdue(item) ? "overdue-text" : ""}">· Due ${esc(item.dueDate)}</span>` : ""}
+              <span>${esc(proj ? proj.name : "Separate Task")}</span>
+              <span>· ${esc(getTaskDate(item))}</span>
             </div>
           </div>
         `;
@@ -563,7 +629,163 @@
     }
   }
 
-  // ---- Tasks View (Table + Dynamic Drag & Drop Board) ----
+  // ---- Daily Tasks & EOD View ----
+  function renderDaily() {
+    const picker = document.getElementById("daily-date-picker");
+    picker.value = ui.dailyDate;
+
+    // Populate quick-assign dropdowns
+    const dqMem = document.getElementById("dq-member");
+    const dqProj = document.getElementById("dq-project");
+    const prevMem = dqMem.value;
+    const prevProj = dqProj.value;
+
+    dqMem.innerHTML = `<option value="">Unassigned</option>` +
+      state.members.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+    if (prevMem && state.members.some((m) => m.id === prevMem)) dqMem.value = prevMem;
+    else if (ui.memberId !== "all") dqMem.value = ui.memberId;
+    else if (state.members[0]) dqMem.value = state.members[0].id;
+
+    dqProj.innerHTML = `<option value="">Separate Task (No Project)</option>` +
+      state.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+    if (prevProj && state.projects.some((p) => p.id === prevProj)) dqProj.value = prevProj;
+    else if (ui.projectId !== "all") dqProj.value = ui.projectId;
+
+    const dayTasks = getDailyTasks(ui.dailyDate);
+    const doneCount = dayTasks.filter(isTaskCompleted).length;
+    const pendingCount = dayTasks.filter((t) => getTaskEod(t) === "Pending").length;
+    const carryCount = dayTasks.filter((t) => getTaskEod(t) === "Carry Over").length;
+    const blockedCount = dayTasks.filter((t) => getTaskEod(t) === "Blocked" || t.status === "Blocked").length;
+
+    document.getElementById("daily-kpis").innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Tasks (${ui.dailyDate === todayIso() ? "Today" : ui.dailyDate})</div>
+        <div class="kpi-value">${dayTasks.length}</div>
+        <div class="kpi-sub">Daily &amp; separate tasks</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Completed at EOD</div>
+        <div class="kpi-value" style="color:var(--success)">${doneCount}</div>
+        <div class="kpi-sub">${dayTasks.length ? `${doneCount}/${dayTasks.length} finished` : "No tasks yet"}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Pending EOD</div>
+        <div class="kpi-value">${pendingCount}</div>
+        <div class="kpi-sub">Awaiting EOD check</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Carry Over</div>
+        <div class="kpi-value" style="color:${carryCount ? "var(--warning)" : "inherit"}">${carryCount}</div>
+        <div class="kpi-sub">Moved to next day</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Blocked</div>
+        <div class="kpi-value" style="color:${blockedCount ? "var(--danger)" : "inherit"}">${blockedCount}</div>
+        <div class="kpi-sub">Needs attention</div>
+      </div>
+    `;
+
+    const groupsEl = document.getElementById("daily-groups");
+    const projectMap = new Map(state.projects.map((p) => [p.id, p]));
+
+    if (!dayTasks.length && !state.members.length) {
+      groupsEl.innerHTML = `
+        <div class="panel empty-state">
+          <p>No team members or tasks for ${esc(ui.dailyDate)} yet. Add your team in Team Roster or use the quick-assign bar above!</p>
+          <button type="button" class="btn btn-primary btn-sm" id="daily-empty-member">+ Add Team Member</button>
+        </div>`;
+      document.getElementById("daily-empty-member")?.addEventListener("click", () => openMemberModal());
+      return;
+    }
+
+    if (!dayTasks.length) {
+      groupsEl.innerHTML = `
+        <div class="panel empty-state">
+          <p>No tasks scheduled for <strong>${esc(ui.dailyDate)}</strong> yet. Use the bar above to assign a daily or separate task right away.</p>
+        </div>`;
+      return;
+    }
+
+    const sections = [];
+    const unassigned = dayTasks.filter((t) => !t.assigneeId);
+
+    state.members.forEach((m) => {
+      if (ui.memberId !== "all" && m.id !== ui.memberId) return;
+      const mTasks = dayTasks.filter((t) => t.assigneeId === m.id);
+      if (!mTasks.length) return;
+      const mDone = mTasks.filter(isTaskCompleted).length;
+      sections.push(`
+        <div class="panel">
+          <div class="panel-header">
+            <div class="member-pill">
+              <span class="avatar" style="background:${esc(m.color || "#6366f1")}">${esc(initials(m.name))}</span>
+              <div>
+                <h2 style="font-size:15px">${esc(m.name)}</h2>
+                <div style="font-size:11.5px;color:var(--text-muted)">${esc(m.role || "Team Member")}</div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="badge ${mDone === mTasks.length ? "badge-success" : "badge-neutral"}">${mDone}/${mTasks.length} Completed EOD</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-assign-to-member="${esc(m.id)}">+ Task</button>
+            </div>
+          </div>
+          <div class="stack-list">
+            ${mTasks.map((t) => renderDailyTaskRow(t, projectMap)).join("")}
+          </div>
+        </div>
+      `);
+    });
+
+    if (unassigned.length) {
+      const uDone = unassigned.filter(isTaskCompleted).length;
+      sections.push(`
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Unassigned Tasks</h2>
+            <span class="badge badge-neutral">${uDone}/${unassigned.length} Completed EOD</span>
+          </div>
+          <div class="stack-list">
+            ${unassigned.map((t) => renderDailyTaskRow(t, projectMap)).join("")}
+          </div>
+        </div>
+      `);
+    }
+
+    groupsEl.innerHTML = sections.join("");
+  }
+
+  function renderDailyTaskRow(t, projectMap) {
+    const proj = t.projectId ? projectMap.get(t.projectId) : null;
+    const eod = getTaskEod(t);
+    const done = isTaskCompleted(t);
+
+    return `
+      <div class="daily-task-row ${done ? "is-completed" : ""}">
+        <div class="daily-task-main">
+          <button type="button" class="eod-toggle-btn ${done ? "checked" : ""}" data-toggle-eod="${esc(t.id)}" title="${done ? "Completed at EOD — click to reopen" : "Mark completed at EOD"}">✓</button>
+          <div style="min-width:0;cursor:pointer" data-open-drawer="task" data-id="${esc(t.id)}">
+            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+              <span class="mono-id">${esc(t.code)}</span>
+              <span style="font-weight:600;${done ? "text-decoration:line-through;opacity:0.75" : ""}">${esc(t.title)}</span>
+              ${proj
+                ? `<span class="project-chip" style="font-size:11.5px"><span class="color-dot" style="background:${esc(proj.color || "#6366f1")}"></span>${esc(proj.name)}</span>`
+                : `<span class="tag-chip">Separate Task</span>`}
+              <span class="badge ${statusBadgeClass(t.priority)}">${esc(t.priority)}</span>
+            </div>
+          </div>
+        </div>
+        <div class="daily-task-controls">
+          <select class="inline-select ${selectEodClass(eod)}" data-inline-eod="${esc(t.id)}" aria-label="EOD outcome">
+            ${EOD_STATUSES.map((s) => `<option value="${s}" ${eod === s ? "selected" : ""}>EOD: ${s}</option>`).join("")}
+          </select>
+          <input type="text" class="eod-note-input" value="${esc(t.eodNote || "")}" placeholder="EOD note..." data-inline-eod-note="${esc(t.id)}" aria-label="EOD note" />
+          <button type="button" class="btn btn-ghost btn-sm" data-open-drawer="task" data-id="${esc(t.id)}">Details</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // ---- All Tasks View (Table + Dynamic Board, NO %) ----
   function renderTasks() {
     const tasks = getFilteredTasks();
     const tablePanel = document.getElementById("tasks-table-panel");
@@ -600,19 +822,21 @@
       const mem = memberMap.get(t.assigneeId);
       const openIssues = state.issues.filter((i) => i.taskId === t.id && i.status !== "Resolved").length;
       const overdue = isOverdue(t);
-      const latestNote = (t.logs && t.logs.length > 0) ? `[${t.logs[0].date}] ${t.logs[0].text}` : (t.notes || "");
+      const eod = getTaskEod(t);
+      const done = isTaskCompleted(t);
+      const latestNote = t.eodNote ? `EOD: ${t.eodNote}` : ((t.logs && t.logs.length > 0) ? `[${t.logs[0].date}] ${t.logs[0].text}` : (t.notes || ""));
 
       return `
         <tr data-task-id="${esc(t.id)}">
           <td><span class="mono-id">${esc(t.code)}</span></td>
           <td class="task-title-cell" data-open-drawer="task" data-id="${esc(t.id)}">
-            <div class="task-title-main">${esc(t.title)}</div>
+            <div class="task-title-main" style="${done ? "text-decoration:line-through;opacity:0.75" : ""}">${esc(t.title)}</div>
             ${latestNote ? `<div class="task-note-preview">${esc(latestNote)}</div>` : ""}
           </td>
           <td>
             ${proj
               ? `<span class="project-chip"><span class="color-dot" style="background:${esc(proj.color || "#6366f1")}"></span>${esc(proj.name)}</span>`
-              : `<span style="color:var(--text-muted)">Unassigned</span>`}
+              : `<span class="tag-chip">Separate Task</span>`}
           </td>
           <td>
             ${mem
@@ -626,22 +850,16 @@
             </select>
           </td>
           <td>
-            <div class="progress-inline">
-              <div class="progress-inline-top">
-                <input type="range" min="0" max="100" step="5" value="${Number(t.progress) || 0}" class="progress-range" data-inline-task-progress="${esc(t.id)}" aria-label="Progress percentage" />
-                <span class="progress-pct">${Number(t.progress) || 0}%</span>
-              </div>
-              <div class="progress-quick-btns">
-                ${[0, 25, 50, 75, 100].map((v) =>
-                  `<button type="button" class="quick-pct-btn" data-quick-pct="${v}" data-task-id="${esc(t.id)}">${v}%</button>`
-                ).join("")}
-              </div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <button type="button" class="eod-toggle-btn ${done ? "checked" : ""}" style="width:22px;height:22px;font-size:12px" data-toggle-eod="${esc(t.id)}" title="Toggle EOD Completed">✓</button>
+              <select class="inline-select ${selectEodClass(eod)}" data-inline-eod="${esc(t.id)}" aria-label="EOD outcome">
+                ${EOD_STATUSES.map((s) => `<option value="${s}" ${eod === s ? "selected" : ""}>${s}</option>`).join("")}
+              </select>
             </div>
           </td>
           <td>
-            ${t.dueDate
-              ? `<span class="${overdue ? "overdue-text" : ""}">${esc(t.dueDate)}</span>${overdue ? `<div style="font-size:10.5px" class="overdue-text">Overdue</div>` : ""}`
-              : `<span style="color:var(--text-muted)">—</span>`}
+            <div>${esc(getTaskDate(t))}</div>
+            ${overdue ? `<div style="font-size:10.5px" class="overdue-text">Due ${esc(t.dueDate)}</div>` : ""}
           </td>
           <td>
             ${openIssues
@@ -670,7 +888,7 @@
           ${colTasks.map((t) => {
             const proj = projectMap.get(t.projectId);
             const mem = memberMap.get(t.assigneeId);
-            const pct = Number(t.progress) || 0;
+            const eod = getTaskEod(t);
             return `
               <div class="kanban-card" draggable="true" data-drag-task="${esc(t.id)}" data-open-drawer="task" data-id="${esc(t.id)}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
@@ -678,14 +896,16 @@
                   <span class="badge ${statusBadgeClass(t.priority)}">${esc(t.priority)}</span>
                 </div>
                 <div style="font-weight:600;font-size:13.5px">${esc(t.title)}</div>
-                <div class="progress-bar-track">
-                  <div class="progress-bar-fill ${progressBarClass(pct, t.status)}" style="width:${pct}%"></div>
-                </div>
-                <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--text-muted)">
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--text-muted);gap:6px">
                   <span>${esc(mem ? mem.name : "Unassigned")}</span>
-                  <strong>${pct}%</strong>
+                  <span class="badge ${statusBadgeClass(eod)}" style="font-size:10.5px">EOD: ${esc(eod)}</span>
                 </div>
-                ${proj ? `<div class="project-chip" style="font-size:11px;color:var(--text-muted)"><span class="color-dot" style="background:${esc(proj.color || "#6366f1")}"></span>${esc(proj.name)}</div>` : ""}
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-muted)">
+                  ${proj
+                    ? `<span class="project-chip"><span class="color-dot" style="background:${esc(proj.color || "#6366f1")}"></span>${esc(proj.name)}</span>`
+                    : `<span class="tag-chip">Separate Task</span>`}
+                  <span>${esc(getTaskDate(t))}</span>
+                </div>
               </div>
             `;
           }).join("")}
@@ -693,7 +913,6 @@
       `;
     }).join("");
 
-    // Drag & Drop handlers
     boardEl.querySelectorAll("[data-drag-task]").forEach((card) => {
       card.addEventListener("dragstart", (e) => {
         e.dataTransfer.setData("text/plain", card.dataset.dragTask);
@@ -712,7 +931,9 @@
         const task = state.tasks.find((t) => t.id === taskId);
         if (!task) return;
         task.status = col.dataset.dropStatus;
-        if (task.status === "Done") task.progress = 100;
+        if (task.status === "Done") task.eodStatus = "Completed";
+        else if (task.status === "Blocked") task.eodStatus = "Blocked";
+        else if (task.eodStatus === "Completed") task.eodStatus = "Pending";
         task.updatedAt = nowStamp();
         commit();
         showToast(`Moved ${task.code} to ${task.status}`);
@@ -786,7 +1007,7 @@
     if (!state.projects.length) {
       grid.innerHTML = `
         <div class="panel empty-state" style="grid-column:1/-1">
-          <p>No projects created yet. Add your first project to organize tasks and issues.</p>
+          <p>No projects created yet. Create a project for multi-day initiatives (or assign separate daily tasks anytime without a project).</p>
           <button type="button" class="btn btn-primary btn-sm" id="projects-empty-add">+ New Project</button>
         </div>
       `;
@@ -796,8 +1017,8 @@
 
     grid.innerHTML = state.projects.map((p) => {
       const pTasks = state.tasks.filter((t) => t.projectId === p.id);
-      const pDone = pTasks.filter((t) => t.status === "Done").length;
-      const pAvg = pTasks.length ? Math.round(pTasks.reduce((s, t) => s + (Number(t.progress) || 0), 0) / pTasks.length) : 0;
+      const pDone = pTasks.filter(isTaskCompleted).length;
+      const pRatio = pTasks.length ? Math.round((pDone / pTasks.length) * 100) : 0;
       const pIssues = state.issues.filter((i) => i.projectId === p.id && i.status !== "Resolved").length;
       const lead = memberMap.get(p.leadId);
 
@@ -813,16 +1034,16 @@
           <p class="entity-card-desc">${esc(p.description || "No description provided.")}</p>
           <div>
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
-              <span style="color:var(--text-secondary)">Overall Progress</span>
-              <strong>${pAvg}%</strong>
+              <span style="color:var(--text-secondary)">Tasks Completed</span>
+              <strong>${pDone} / ${pTasks.length}</strong>
             </div>
             <div class="progress-bar-track">
-              <div class="progress-bar-fill ${progressBarClass(pAvg)}" style="width:${pAvg}%"></div>
+              <div class="progress-bar-fill ${progressBarClass(pRatio, p.status === "At Risk")}" style="width:${pRatio}%"></div>
             </div>
           </div>
           <div class="entity-stats">
             <div>
-              <div class="entity-stat-label">Tasks</div>
+              <div class="entity-stat-label">Completed</div>
               <div class="entity-stat-val">${pDone}/${pTasks.length}</div>
             </div>
             <div>
@@ -852,7 +1073,7 @@
     if (!state.members.length) {
       grid.innerHTML = `
         <div class="panel empty-state" style="grid-column:1/-1">
-          <p>Your team roster is empty. Add your team members so you can assign tasks, balance workload, and log check-ins.</p>
+          <p>Your team roster is empty. Add your team members so you can assign daily or separate tasks and track EOD completion.</p>
           <button type="button" class="btn btn-primary btn-sm" id="team-empty-add">+ Add First Team Member</button>
         </div>
       `;
@@ -862,9 +1083,9 @@
 
     grid.innerHTML = state.members.map((m) => {
       const mTasks = state.tasks.filter((t) => t.assigneeId === m.id);
-      const mDone = mTasks.filter((t) => t.status === "Done").length;
-      const mBlocked = mTasks.filter((t) => t.status === "Blocked").length;
-      const mAvg = mTasks.length ? Math.round(mTasks.reduce((s, t) => s + (Number(t.progress) || 0), 0) / mTasks.length) : 0;
+      const mDone = mTasks.filter(isTaskCompleted).length;
+      const mBlocked = mTasks.filter((t) => t.status === "Blocked" || getTaskEod(t) === "Blocked").length;
+      const mRatio = mTasks.length ? Math.round((mDone / mTasks.length) * 100) : 0;
       const skills = String(m.skills || "").split(",").map((s) => s.trim()).filter(Boolean);
 
       return `
@@ -883,11 +1104,11 @@
           ${m.notes ? `<p class="entity-card-desc">${esc(m.notes)}</p>` : ""}
           <div>
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
-              <span style="color:var(--text-secondary)">Avg Completion</span>
-              <strong>${mAvg}%</strong>
+              <span style="color:var(--text-secondary)">Tasks Completed</span>
+              <strong>${mDone} / ${mTasks.length}</strong>
             </div>
             <div class="progress-bar-track">
-              <div class="progress-bar-fill ${progressBarClass(mAvg)}" style="width:${mAvg}%"></div>
+              <div class="progress-bar-fill ${progressBarClass(mRatio, mBlocked > 0)}" style="width:${mRatio}%"></div>
             </div>
           </div>
           <div class="entity-stats">
@@ -896,7 +1117,7 @@
               <div class="entity-stat-val">${mTasks.length}</div>
             </div>
             <div>
-              <div class="entity-stat-label">Completed</div>
+              <div class="entity-stat-label">Done EOD</div>
               <div class="entity-stat-val">${mDone}</div>
             </div>
             <div>
@@ -921,16 +1142,16 @@
   function renderWorkload() {
     const strip = document.getElementById("workload-summary-strip");
     const list = document.getElementById("workload-list");
-    const unassigned = state.tasks.filter((t) => !t.assigneeId && t.status !== "Done");
+    const unassigned = state.tasks.filter((t) => !t.assigneeId && !isTaskCompleted(t));
 
     const overCap = state.members.filter((m) => {
-      const activeCount = state.tasks.filter((t) => t.assigneeId === m.id && t.status !== "Done").length;
+      const activeCount = state.tasks.filter((t) => t.assigneeId === m.id && !isTaskCompleted(t)).length;
       return activeCount > (Number(m.capacity) || 5);
     }).length;
 
     const avgLoad = state.members.length
       ? Math.round(state.members.reduce((sum, m) => {
-          const active = state.tasks.filter((t) => t.assigneeId === m.id && t.status !== "Done").length;
+          const active = state.tasks.filter((t) => t.assigneeId === m.id && !isTaskCompleted(t)).length;
           const cap = Number(m.capacity) || 5;
           return sum + Math.min(150, (active / cap) * 100);
         }, 0) / state.members.length)
@@ -943,7 +1164,7 @@
         <div class="kpi-sub">Members on roster</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Avg Utilization</div>
+        <div class="kpi-label">Avg Load</div>
         <div class="kpi-value">${avgLoad}%</div>
         <div class="kpi-sub">Active tasks vs capacity</div>
       </div>
@@ -958,9 +1179,9 @@
         <div class="kpi-sub">Waiting for owner</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Active Tasks</div>
-        <div class="kpi-value">${state.tasks.filter((t) => t.status !== "Done").length}</div>
-        <div class="kpi-sub">In progress / pending</div>
+        <div class="kpi-label">Open Tasks</div>
+        <div class="kpi-value">${state.tasks.filter((t) => !isTaskCompleted(t)).length}</div>
+        <div class="kpi-sub">Pending EOD completion</div>
       </div>
     `;
 
@@ -988,7 +1209,7 @@
     }
 
     state.members.forEach((m) => {
-      const activeTasks = state.tasks.filter((t) => t.assigneeId === m.id && t.status !== "Done");
+      const activeTasks = state.tasks.filter((t) => t.assigneeId === m.id && !isTaskCompleted(t));
       const cap = Number(m.capacity) || 5;
       const utilPct = Math.round((activeTasks.length / cap) * 100);
       const barPct = Math.min(100, utilPct);
@@ -1005,7 +1226,7 @@
               </div>
             </div>
             <div style="text-align:right">
-              <div style="font-weight:700;font-size:14px">${activeTasks.length} / ${cap} active tasks (${utilPct}%)</div>
+              <div style="font-weight:700;font-size:14px">${activeTasks.length} / ${cap} open tasks</div>
               <div style="font-size:11.5px;color:${utilPct > 100 ? "var(--danger)" : "var(--text-muted)"}">${utilPct > 100 ? "Over capacity — consider reassigning" : "Healthy capacity"}</div>
             </div>
           </div>
@@ -1014,7 +1235,7 @@
           </div>
           ${activeTasks.length
             ? `<div class="stack-list">${activeTasks.map((t) => renderWorkloadTaskRow(t)).join("")}</div>`
-            : `<div style="font-size:12.5px;color:var(--text-muted)">No active tasks assigned. <button type="button" class="btn btn-ghost btn-sm" data-assign-to-member="${esc(m.id)}">+ Assign Task</button></div>`}
+            : `<div style="font-size:12.5px;color:var(--text-muted)">No open tasks assigned. <button type="button" class="btn btn-ghost btn-sm" data-assign-to-member="${esc(m.id)}">+ Assign Task</button></div>`}
         </div>
       `);
     });
@@ -1023,12 +1244,13 @@
   }
 
   function renderWorkloadTaskRow(t) {
+    const eod = getTaskEod(t);
     return `
       <div class="workload-task-row">
         <div style="display:flex;align-items:center;gap:8px;min-width:200px;flex:1;cursor:pointer" data-open-drawer="task" data-id="${esc(t.id)}">
           <span class="mono-id">${esc(t.code)}</span>
           <span style="font-weight:600">${esc(t.title)}</span>
-          <span class="badge ${statusBadgeClass(t.status)}">${esc(t.status)} · ${Number(t.progress) || 0}%</span>
+          <span class="badge ${statusBadgeClass(eod)}">EOD: ${esc(eod)}</span>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           <span style="font-size:12px;color:var(--text-muted)">Owner:</span>
@@ -1051,7 +1273,7 @@
     if (!logs.length) {
       list.innerHTML = `
         <div class="panel empty-state">
-          <p>No team logs recorded yet. Log 1:1 notes, standup summaries, wins, or blockers here.</p>
+          <p>No team logs recorded yet. Log 1:1 notes, EOD standup summaries, wins, or blockers here.</p>
           <button type="button" class="btn btn-primary btn-sm" id="ci-empty-add">+ New Team Log</button>
         </div>`;
       document.getElementById("ci-empty-add")?.addEventListener("click", () => openCheckinModal());
@@ -1116,6 +1338,7 @@
       const proj = projectMap.get(task.projectId);
       const mem = memberMap.get(task.assigneeId);
       const linkedIssues = state.issues.filter((i) => i.taskId === task.id);
+      const eod = getTaskEod(task);
 
       document.getElementById("drawer-item-id").textContent = task.code;
       document.getElementById("drawer-title").textContent = task.title;
@@ -1123,44 +1346,49 @@
       body.innerHTML = `
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <span class="badge ${statusBadgeClass(task.status)}">${esc(task.status)}</span>
+          <span class="badge ${statusBadgeClass(eod)}">EOD: ${esc(eod)}</span>
           <span class="badge ${statusBadgeClass(task.priority)}">${esc(task.priority)} Priority</span>
-          <span class="badge badge-neutral">${Number(task.progress) || 0}% Complete</span>
         </div>
 
         <div class="entity-stats">
           <div>
-            <div class="entity-stat-label">Project</div>
-            <div class="entity-stat-val" style="font-size:13px">${esc(proj ? proj.name : "Unassigned")}</div>
+            <div class="entity-stat-label">Project / Type</div>
+            <div class="entity-stat-val" style="font-size:13px">${esc(proj ? proj.name : "Separate Task")}</div>
           </div>
           <div>
             <div class="entity-stat-label">Assigned To</div>
             <div class="entity-stat-val" style="font-size:13px">${esc(mem ? mem.name : "Unassigned")}</div>
           </div>
           <div>
-            <div class="entity-stat-label">Due Date</div>
-            <div class="entity-stat-val ${isOverdue(task) ? "overdue-text" : ""}" style="font-size:13px">${esc(task.dueDate || "—")}</div>
+            <div class="entity-stat-label">Task Date</div>
+            <div class="entity-stat-val" style="font-size:13px">${esc(getTaskDate(task))}</div>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="drawer-eod-select">EOD Outcome</label>
+            <select id="drawer-eod-select">
+              ${EOD_STATUSES.map((s) => `<option value="${s}" ${eod === s ? "selected" : ""}>${s}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="drawer-eod-note">EOD Note</label>
+            <input id="drawer-eod-note" value="${esc(task.eodNote || "")}" placeholder="Completed, pending reason, etc." />
           </div>
         </div>
 
         <div class="form-field">
-          <label>Quick Progress Update</label>
-          <div style="display:flex;align-items:center;gap:10px">
-            <input type="range" min="0" max="100" step="5" value="${Number(task.progress) || 0}" id="drawer-progress-range" style="flex:1;accent-color:var(--accent)" />
-            <strong id="drawer-progress-val" class="progress-pct">${Number(task.progress) || 0}%</strong>
-          </div>
-        </div>
-
-        <div class="form-field">
-          <label>Summary / Current Notes</label>
+          <label>Summary / Manager Notes</label>
           <textarea id="drawer-notes-input" rows="3">${esc(task.notes || "")}</textarea>
           <div style="display:flex;justify-content:flex-end;margin-top:4px">
-            <button type="button" class="btn btn-secondary btn-sm" id="drawer-save-notes">Save Summary</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="drawer-save-notes">Save EOD &amp; Summary</button>
           </div>
         </div>
 
         <form id="drawer-log-form" class="form-field">
-          <label>Add Manager Check-In Note (Timestamped)</label>
-          <textarea id="drawer-new-log" rows="2" placeholder="Record progress update, blocker, or check-in note..."></textarea>
+          <label>Add Check-In Note (Timestamped)</label>
+          <textarea id="drawer-new-log" rows="2" placeholder="Record update, blocker, or EOD comment..."></textarea>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
             <button type="button" class="btn btn-ghost btn-sm" id="drawer-log-issue-btn">+ Log Issue for Task</button>
             <button type="submit" class="btn btn-primary btn-sm">Add Check-in</button>
@@ -1198,17 +1426,15 @@
         </div>
       `;
 
-      document.getElementById("drawer-progress-range").addEventListener("input", (e) => {
-        document.getElementById("drawer-progress-val").textContent = `${e.target.value}%`;
-      });
-      document.getElementById("drawer-progress-range").addEventListener("change", (e) => {
-        updateTaskProgress(task.id, Number(e.target.value));
+      document.getElementById("drawer-eod-select").addEventListener("change", (e) => {
+        setTaskEod(task.id, e.target.value);
       });
       document.getElementById("drawer-save-notes").addEventListener("click", () => {
+        task.eodNote = document.getElementById("drawer-eod-note").value.trim();
         task.notes = document.getElementById("drawer-notes-input").value.trim();
         task.updatedAt = nowStamp();
         commit();
-        showToast("Summary notes updated.");
+        showToast("EOD & summary notes updated.");
       });
       document.getElementById("drawer-log-form").addEventListener("submit", (e) => {
         e.preventDefault();
@@ -1349,8 +1575,8 @@
 
   function openTaskModal(taskId = null, defaults = {}) {
     const editing = taskId ? state.tasks.find((t) => t.id === taskId) : null;
-    const defaultProject = defaults.projectId || (ui.projectId !== "all" ? ui.projectId : (state.projects[0]?.id || ""));
-    const defaultMember = defaults.assigneeId || (ui.memberId !== "all" ? ui.memberId : (state.members[0]?.id || ""));
+    const defaultProject = defaults.projectId !== undefined ? defaults.projectId : (ui.projectId !== "all" ? ui.projectId : "");
+    const defaultMember = defaults.assigneeId !== undefined ? defaults.assigneeId : (ui.memberId !== "all" ? ui.memberId : (state.members[0]?.id || ""));
 
     const t = editing || {
       title: "",
@@ -1358,22 +1584,23 @@
       assigneeId: defaultMember,
       priority: "Medium",
       status: "To Do",
-      progress: 0,
-      assignedDate: todayIso(),
-      dueDate: shiftDays(7),
+      eodStatus: "Pending",
+      eodNote: "",
+      taskDate: ui.view === "daily" ? ui.dailyDate : todayIso(),
+      dueDate: "",
       notes: ""
     };
 
-    openModal(editing ? `Edit ${editing.code}` : "Assign New Task", `
+    openModal(editing ? `Edit ${editing.code}` : "Assign Task", `
       <form id="task-form" class="form-grid">
         <div class="form-field full">
           <label for="tf-title">Task Title *</label>
-          <input id="tf-title" required value="${esc(t.title)}" placeholder="e.g. Build weekly export API" />
+          <input id="tf-title" required value="${esc(t.title)}" placeholder="e.g. Deploy staging fix or review client docs" />
         </div>
         <div class="form-field">
-          <label for="tf-project">Project</label>
+          <label for="tf-project">Project (Optional — leave blank for separate task)</label>
           <select id="tf-project">
-            <option value="">Unassigned</option>
+            <option value="">Separate Task (No Project)</option>
             ${state.projects.map((p) => `<option value="${esc(p.id)}" ${t.projectId === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
           </select>
         </div>
@@ -1383,6 +1610,14 @@
             <option value="">Unassigned</option>
             ${state.members.map((m) => `<option value="${esc(m.id)}" ${t.assigneeId === m.id ? "selected" : ""}>${esc(m.name)}${m.role ? ` (${esc(m.role)})` : ""}</option>`).join("")}
           </select>
+        </div>
+        <div class="form-field">
+          <label for="tf-taskdate">Task Date (Daily EOD)</label>
+          <input id="tf-taskdate" type="date" value="${esc(getTaskDate(t))}" />
+        </div>
+        <div class="form-field">
+          <label for="tf-due">Due Date (Optional)</label>
+          <input id="tf-due" type="date" value="${esc(t.dueDate || "")}" />
         </div>
         <div class="form-field">
           <label for="tf-priority">Priority</label>
@@ -1397,20 +1632,18 @@
           </select>
         </div>
         <div class="form-field">
-          <label for="tf-progress">Progress (%)</label>
-          <input id="tf-progress" type="number" min="0" max="100" step="5" value="${Number(t.progress) || 0}" />
+          <label for="tf-eod">EOD Outcome</label>
+          <select id="tf-eod">
+            ${EOD_STATUSES.map((s) => `<option value="${s}" ${getTaskEod(t) === s ? "selected" : ""}>${s}</option>`).join("")}
+          </select>
         </div>
         <div class="form-field">
-          <label for="tf-due">Due Date</label>
-          <input id="tf-due" type="date" value="${esc(t.dueDate || "")}" />
-        </div>
-        <div class="form-field">
-          <label for="tf-assigned">Assigned Date</label>
-          <input id="tf-assigned" type="date" value="${esc(t.assignedDate || todayIso())}" />
+          <label for="tf-eodnote">EOD Note</label>
+          <input id="tf-eodnote" value="${esc(t.eodNote || "")}" placeholder="Quick EOD remark..." />
         </div>
         <div class="form-field full">
-          <label for="tf-notes">Manager Notes / Expectations</label>
-          <textarea id="tf-notes" rows="3" placeholder="Acceptance criteria, blockers, or status note...">${esc(t.notes || "")}</textarea>
+          <label for="tf-notes">Task Details / Manager Notes</label>
+          <textarea id="tf-notes" rows="2" placeholder="Instructions, expectations, or context...">${esc(t.notes || "")}</textarea>
         </div>
         <div class="form-actions full">
           <button type="button" class="btn btn-secondary" id="tf-cancel">Cancel</button>
@@ -1421,25 +1654,33 @@
 
     document.getElementById("tf-cancel").addEventListener("click", closeModal);
     document.getElementById("tf-status").addEventListener("change", (e) => {
-      if (e.target.value === "Done") document.getElementById("tf-progress").value = 100;
+      if (e.target.value === "Done") document.getElementById("tf-eod").value = "Completed";
+      if (e.target.value === "Blocked") document.getElementById("tf-eod").value = "Blocked";
+    });
+    document.getElementById("tf-eod").addEventListener("change", (e) => {
+      if (e.target.value === "Completed") document.getElementById("tf-status").value = "Done";
+      if (e.target.value === "Blocked") document.getElementById("tf-status").value = "Blocked";
     });
     document.getElementById("task-form").addEventListener("submit", (e) => {
       e.preventDefault();
       const title = document.getElementById("tf-title").value.trim();
       if (!title) return;
-      let progress = Math.max(0, Math.min(100, Number(document.getElementById("tf-progress").value) || 0));
       let status = document.getElementById("tf-status").value;
-      if (status === "Done") progress = 100;
-      else if (progress === 100 && status !== "Done") status = "Done";
+      let eodStatus = document.getElementById("tf-eod").value;
+      if (status === "Done" && eodStatus !== "Completed") eodStatus = "Completed";
+      if (eodStatus === "Completed" && status !== "Done") status = "Done";
 
+      const taskDate = document.getElementById("tf-taskdate").value || todayIso();
       const payload = {
         title,
         projectId: document.getElementById("tf-project").value,
         assigneeId: document.getElementById("tf-assignee").value,
         priority: document.getElementById("tf-priority").value,
         status,
-        progress,
-        assignedDate: document.getElementById("tf-assigned").value,
+        eodStatus,
+        eodNote: document.getElementById("tf-eodnote").value.trim(),
+        taskDate,
+        assignedDate: editing ? (editing.assignedDate || taskDate) : taskDate,
         dueDate: document.getElementById("tf-due").value,
         notes: document.getElementById("tf-notes").value.trim(),
         updatedAt: nowStamp()
@@ -1566,7 +1807,7 @@
       name: "",
       status: "Active",
       leadId: state.members[0]?.id || "",
-      targetDate: shiftDays(30),
+      targetDate: shiftDate(todayIso(), 30),
       color: COLORS[state.projects.length % COLORS.length],
       description: ""
     };
@@ -1615,7 +1856,7 @@
     document.getElementById("pf-cancel").addEventListener("click", closeModal);
     if (editing) {
       document.getElementById("pf-delete").addEventListener("click", () => {
-        if (confirm(`Delete project "${editing.name}"? Linked tasks will remain as Unassigned.`)) {
+        if (confirm(`Delete project "${editing.name}"? Linked tasks will remain as Separate Tasks.`)) {
           state.projects = state.projects.filter((x) => x.id !== editing.id);
           state.tasks.forEach((t) => { if (t.projectId === editing.id) t.projectId = ""; });
           state.issues.forEach((i) => { if (i.projectId === editing.id) i.projectId = ""; });
@@ -1788,7 +2029,7 @@
         </div>
         <div class="form-field full">
           <label for="cf-summary">Summary / Discussion Notes *</label>
-          <textarea id="cf-summary" required rows="3" placeholder="Wins, progress updates, concerns, or 1:1 notes...">${esc(c.summary || "")}</textarea>
+          <textarea id="cf-summary" required rows="3" placeholder="Wins, EOD updates, concerns, or 1:1 notes...">${esc(c.summary || "")}</textarea>
         </div>
         <div class="form-field full">
           <label for="cf-next">Follow-Up / Next Action</label>
@@ -1832,28 +2073,37 @@
     const filteredTasks = getFilteredTasks();
     const filteredIssues = getFilteredIssues();
     const filteredCheckins = getFilteredCheckins();
+    const dailyTasks = getDailyTasks(ui.dailyDate);
     const filterDesc = buildFilterSummary();
 
     openModal("Extract Sheet & Backups", `
       <div class="export-option-card">
         <div>
           <h3>Full lightbrigade's logs Workbook (.xlsx)</h3>
-          <p>5 formatted sheets: <strong>Executive Summary</strong>, <strong>Tasks &amp; Progress</strong> (${state.tasks.length}), <strong>Issues &amp; Blockers</strong> (${state.issues.length}), <strong>1-1 &amp; Team Logs</strong> (${state.checkins.length}), and <strong>Projects &amp; Team</strong>.</p>
+          <p>5 formatted sheets: <strong>Executive Summary</strong>, <strong>Tasks &amp; EOD</strong> (${state.tasks.length}), <strong>Issues &amp; Blockers</strong> (${state.issues.length}), <strong>1-1 &amp; Team Logs</strong> (${state.checkins.length}), and <strong>Projects &amp; Team</strong>.</p>
         </div>
         <button type="button" class="btn btn-primary" id="exp-full-xlsx">Download .xlsx</button>
       </div>
 
       <div class="export-option-card">
         <div>
+          <h3>Selected Day EOD Sheet (.xlsx)</h3>
+          <p>Exports tasks scheduled for <strong>${esc(ui.dailyDate)}</strong> (${dailyTasks.length} tasks) with EOD completion outcomes.</p>
+        </div>
+        <button type="button" class="btn btn-secondary" id="exp-day-xlsx">Download Day</button>
+      </div>
+
+      <div class="export-option-card">
+        <div>
           <h3>Filtered View Workbook (.xlsx)</h3>
-          <p>Exports current scope (<strong>${esc(filterDesc)}</strong>) — ${filteredTasks.length} tasks, ${filteredIssues.length} issues, ${filteredCheckins.length} team logs.</p>
+          <p>Exports current scope (<strong>${esc(filterDesc)}</strong>) — ${filteredTasks.length} tasks, ${filteredIssues.length} issues.</p>
         </div>
         <button type="button" class="btn btn-secondary" id="exp-filtered-xlsx">Download Filtered</button>
       </div>
 
       <div class="export-option-card">
         <div>
-          <h3>Tasks &amp; Progress (.csv)</h3>
+          <h3>Tasks &amp; EOD (.csv)</h3>
           <p>Clean UTF-8 CSV (${filteredTasks.length} filtered tasks) ready for Excel or Google Sheets.</p>
         </div>
         <button type="button" class="btn btn-secondary" id="exp-tasks-csv">Download CSV</button>
@@ -1876,38 +2126,20 @@
       </div>
     `);
 
-    document.getElementById("exp-full-xlsx").addEventListener("click", () => {
-      exportFullWorkbook();
-      closeModal();
-    });
-    document.getElementById("exp-filtered-xlsx").addEventListener("click", () => {
-      exportFilteredWorkbook();
-      closeModal();
-    });
+    document.getElementById("exp-full-xlsx").addEventListener("click", () => { exportFullWorkbook(); closeModal(); });
+    document.getElementById("exp-day-xlsx").addEventListener("click", () => { exportDayWorkbook(); closeModal(); });
+    document.getElementById("exp-filtered-xlsx").addEventListener("click", () => { exportFilteredWorkbook(); closeModal(); });
     document.getElementById("exp-tasks-csv").addEventListener("click", () => {
-      const f = window.PulseExporter.exportTasksCsv({
-        projects: state.projects,
-        members: state.members,
-        tasks: filteredTasks,
-        issues: state.issues
-      });
+      const f = window.PulseExporter.exportTasksCsv({ projects: state.projects, members: state.members, tasks: filteredTasks, issues: state.issues });
       showToast(`Exported ${f}`);
       closeModal();
     });
     document.getElementById("exp-issues-csv").addEventListener("click", () => {
-      const f = window.PulseExporter.exportIssuesCsv({
-        projects: state.projects,
-        members: state.members,
-        tasks: state.tasks,
-        issues: filteredIssues
-      });
+      const f = window.PulseExporter.exportIssuesCsv({ projects: state.projects, members: state.members, tasks: state.tasks, issues: filteredIssues });
       showToast(`Exported ${f}`);
       closeModal();
     });
-    document.getElementById("exp-json").addEventListener("click", () => {
-      downloadJsonBackup();
-      closeModal();
-    });
+    document.getElementById("exp-json").addEventListener("click", () => { downloadJsonBackup(); closeModal(); });
   }
 
   function buildFilterSummary() {
@@ -1920,6 +2152,7 @@
       const m = state.members.find((x) => x.id === ui.memberId);
       if (m) parts.push(`Member: ${m.name}`);
     }
+    if (ui.taskScope !== "all") parts.push(`Scope: ${ui.taskScope}`);
     if (ui.taskStatus !== "all") parts.push(`Status: ${ui.taskStatus}`);
     if (ui.taskPriority !== "all") parts.push(`Priority: ${ui.taskPriority}`);
     if (ui.taskOverdueOnly) parts.push("Overdue Only");
@@ -1935,6 +2168,19 @@
       issues: state.issues,
       checkins: state.checkins,
       filterSummary: "Full Workspace (All Records)"
+    });
+    showToast(`Exported ${filename}`);
+  }
+
+  function exportDayWorkbook() {
+    const dayTasks = getDailyTasks(ui.dailyDate);
+    const filename = window.PulseExporter.exportWorkbook({
+      projects: getScopedProjects(),
+      members: getScopedMembers(),
+      tasks: dayTasks,
+      issues: getFilteredIssues(),
+      checkins: state.checkins.filter((c) => c.date === ui.dailyDate),
+      filterSummary: `Daily EOD Report (${ui.dailyDate})`
     });
     showToast(`Exported ${filename}`);
   }
@@ -1965,17 +2211,60 @@
   }
 
   // ---- Mutations ----
-  function updateTaskProgress(taskId, pct) {
+  function toggleTaskEod(taskId) {
     const task = state.tasks.find((t) => t.id === taskId);
     if (!task) return;
-    task.progress = Math.max(0, Math.min(100, pct));
-    if (task.progress === 100 && task.status !== "Done") {
+    if (isTaskCompleted(task)) {
+      task.eodStatus = "Pending";
+      if (task.status === "Done") task.status = "In Progress";
+    } else {
+      task.eodStatus = "Completed";
       task.status = "Done";
-    } else if (task.progress > 0 && task.progress < 100 && task.status === "To Do") {
-      task.status = "In Progress";
     }
     task.updatedAt = nowStamp();
     commit();
+  }
+
+  function setTaskEod(taskId, eodVal) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    task.eodStatus = eodVal;
+    if (eodVal === "Completed") task.status = "Done";
+    else if (eodVal === "Blocked") task.status = "Blocked";
+    else if (task.status === "Done") task.status = "In Progress";
+    task.updatedAt = nowStamp();
+    commit();
+  }
+
+  function carryOverUnfinishedDay() {
+    const dayTasks = getDailyTasks(ui.dailyDate).filter((t) => !isTaskCompleted(t) && getTaskEod(t) !== "Carry Over");
+    if (!dayTasks.length) {
+      showToast("No unfinished tasks to carry over from this date.");
+      return;
+    }
+    const nextDay = shiftDate(ui.dailyDate, 1);
+    if (!confirm(`Carry over ${dayTasks.length} unfinished task(s) from ${ui.dailyDate} to ${nextDay}?`)) return;
+
+    dayTasks.forEach((t) => {
+      t.eodStatus = "Carry Over";
+      t.updatedAt = nowStamp();
+      const seq = state.meta.nextTaskSeq++;
+      const code = `TSK-${String(seq).padStart(3, "0")}`;
+      state.tasks.unshift({
+        ...t,
+        id: uid("tsk"),
+        code,
+        taskDate: nextDay,
+        status: t.status === "Blocked" ? "Blocked" : "To Do",
+        eodStatus: "Pending",
+        eodNote: "",
+        notes: [t.notes, `Carried over from ${t.code} (${ui.dailyDate})`].filter(Boolean).join("\n"),
+        logs: [],
+        updatedAt: nowStamp()
+      });
+    });
+    commit();
+    showToast(`Carried over ${dayTasks.length} task(s) to ${nextDay}.`);
   }
 
   function switchView(viewName) {
@@ -2019,7 +2308,58 @@
       renderAll();
     });
 
-    // Tasks mode toggle (Table vs Board)
+    // Daily EOD events
+    document.getElementById("daily-date-picker").addEventListener("change", (e) => {
+      if (e.target.value) {
+        ui.dailyDate = e.target.value;
+        renderDaily();
+      }
+    });
+    document.getElementById("daily-prev-day").addEventListener("click", () => {
+      ui.dailyDate = shiftDate(ui.dailyDate, -1);
+      renderDaily();
+    });
+    document.getElementById("daily-today-btn").addEventListener("click", () => {
+      ui.dailyDate = todayIso();
+      renderDaily();
+    });
+    document.getElementById("daily-next-day").addEventListener("click", () => {
+      ui.dailyDate = shiftDate(ui.dailyDate, 1);
+      renderDaily();
+    });
+    document.getElementById("daily-carryover-btn").addEventListener("click", carryOverUnfinishedDay);
+    document.getElementById("daily-export-xlsx").addEventListener("click", exportDayWorkbook);
+
+    document.getElementById("daily-quick-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const titleInput = document.getElementById("dq-title");
+      const title = titleInput.value.trim();
+      if (!title) return;
+      const seq = state.meta.nextTaskSeq++;
+      const code = `TSK-${String(seq).padStart(3, "0")}`;
+      state.tasks.unshift({
+        id: uid("tsk"),
+        code,
+        title,
+        assigneeId: document.getElementById("dq-member").value,
+        projectId: document.getElementById("dq-project").value,
+        priority: document.getElementById("dq-priority").value,
+        status: "To Do",
+        eodStatus: "Pending",
+        eodNote: "",
+        taskDate: ui.dailyDate,
+        assignedDate: ui.dailyDate,
+        dueDate: "",
+        notes: "",
+        logs: [],
+        updatedAt: nowStamp()
+      });
+      titleInput.value = "";
+      commit();
+      showToast(`Assigned ${code} for ${ui.dailyDate}`);
+    });
+
+    // Tasks mode & filters
     document.querySelectorAll("[data-task-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         ui.taskMode = btn.dataset.taskMode;
@@ -2032,6 +2372,10 @@
       if (!pill) return;
       ui.taskStatus = pill.dataset.status;
       document.querySelectorAll("#task-status-pills .pill").forEach((p) => p.classList.toggle("active", p === pill));
+      renderTasks();
+    });
+    document.getElementById("task-scope-filter").addEventListener("change", (e) => {
+      ui.taskScope = e.target.value;
       renderTasks();
     });
     document.getElementById("task-priority-filter").addEventListener("change", (e) => {
@@ -2080,21 +2424,11 @@
     document.getElementById("sidebar-export-xlsx").addEventListener("click", exportFullWorkbook);
     document.getElementById("tasks-export-xlsx").addEventListener("click", exportFilteredWorkbook);
     document.getElementById("tasks-export-csv").addEventListener("click", () => {
-      const f = window.PulseExporter.exportTasksCsv({
-        projects: state.projects,
-        members: state.members,
-        tasks: getFilteredTasks(),
-        issues: state.issues
-      });
+      const f = window.PulseExporter.exportTasksCsv({ projects: state.projects, members: state.members, tasks: getFilteredTasks(), issues: state.issues });
       showToast(`Exported ${f}`);
     });
     document.getElementById("issues-export-csv").addEventListener("click", () => {
-      const f = window.PulseExporter.exportIssuesCsv({
-        projects: state.projects,
-        members: state.members,
-        tasks: state.tasks,
-        issues: getFilteredIssues()
-      });
+      const f = window.PulseExporter.exportIssuesCsv({ projects: state.projects, members: state.members, tasks: state.tasks, issues: getFilteredIssues() });
       showToast(`Exported ${f}`);
     });
     document.getElementById("open-export-modal").addEventListener("click", openExportModal);
@@ -2113,13 +2447,10 @@
             throw new Error("Invalid backup file structure");
           }
           state = parsed;
+          state.tasks = normalizeTasks(state.tasks);
           state.issues = Array.isArray(state.issues) ? state.issues : [];
           state.checkins = Array.isArray(state.checkins) ? state.checkins : [];
-          state.meta = state.meta || {
-            nextTaskSeq: state.tasks.length + 1,
-            nextIssueSeq: state.issues.length + 1,
-            nextLogSeq: state.checkins.length + 1
-          };
+          state.meta = state.meta || { nextTaskSeq: state.tasks.length + 1, nextIssueSeq: state.issues.length + 1, nextLogSeq: state.checkins.length + 1 };
           commit();
           showToast("Backup restored successfully.");
         } catch (err) {
@@ -2151,6 +2482,9 @@
     document.addEventListener("click", (e) => {
       const goto = e.target.closest("[data-goto]");
       if (goto) { switchView(goto.dataset.goto); return; }
+
+      const toggleEod = e.target.closest("[data-toggle-eod]");
+      if (toggleEod) { toggleTaskEod(toggleEod.dataset.toggleEod); return; }
 
       const drawerTrigger = e.target.closest("[data-open-drawer]");
       if (drawerTrigger) { openDrawer(drawerTrigger.dataset.openDrawer, drawerTrigger.dataset.id); return; }
@@ -2188,10 +2522,7 @@
       if (filterProj) { ui.projectId = filterProj.dataset.filterProject; switchView("tasks"); return; }
 
       const filterMem = e.target.closest("[data-filter-member]");
-      if (filterMem) { ui.memberId = filterMem.dataset.filterMember; switchView("tasks"); return; }
-
-      const quickPctBtn = e.target.closest("[data-quick-pct]");
-      if (quickPctBtn) { updateTaskProgress(quickPctBtn.dataset.taskId, Number(quickPctBtn.dataset.quickPct)); }
+      if (filterMem) { ui.memberId = filterMem.dataset.filterMember; switchView("tasks"); }
     });
 
     // Delegated Changes
@@ -2201,15 +2532,28 @@
         const task = state.tasks.find((t) => t.id === taskStatusSel.dataset.inlineTaskStatus);
         if (!task) return;
         task.status = taskStatusSel.value;
-        if (task.status === "Done") task.progress = 100;
+        if (task.status === "Done") task.eodStatus = "Completed";
+        else if (task.status === "Blocked") task.eodStatus = "Blocked";
+        else if (task.eodStatus === "Completed") task.eodStatus = "Pending";
         task.updatedAt = nowStamp();
         commit();
         return;
       }
 
-      const taskRange = e.target.closest("[data-inline-task-progress]");
-      if (taskRange) {
-        updateTaskProgress(taskRange.dataset.inlineTaskProgress, Number(taskRange.value));
+      const eodSel = e.target.closest("[data-inline-eod]");
+      if (eodSel) {
+        setTaskEod(eodSel.dataset.inlineEod, eodSel.value);
+        return;
+      }
+
+      const eodNoteInput = e.target.closest("[data-inline-eod-note]");
+      if (eodNoteInput) {
+        const task = state.tasks.find((t) => t.id === eodNoteInput.dataset.inlineEodNote);
+        if (!task) return;
+        task.eodNote = eodNoteInput.value.trim();
+        task.updatedAt = nowStamp();
+        saveStateRaw(state);
+        showToast("EOD note saved.");
         return;
       }
 
@@ -2232,14 +2576,6 @@
         iss.resolvedDate = iss.status === "Resolved" ? (iss.resolvedDate || todayIso()) : "";
         iss.updatedAt = nowStamp();
         commit();
-      }
-    });
-
-    document.addEventListener("input", (e) => {
-      const taskRange = e.target.closest("[data-inline-task-progress]");
-      if (taskRange) {
-        const pctSpan = taskRange.parentElement?.querySelector(".progress-pct");
-        if (pctSpan) pctSpan.textContent = `${taskRange.value}%`;
       }
     });
 

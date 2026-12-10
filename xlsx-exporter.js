@@ -297,6 +297,7 @@
       case "Review":
       case "On Hold":
       case "Medium":
+      case "Carry Over":
         return STYLES.BADGE_AMBER;
       case "Blocked":
       case "Open":
@@ -372,43 +373,42 @@
     const taskMap = new Map(tasks.map((t) => [t.id, t]));
 
     // ---- Sheet 1: Executive Summary ----
-    const avgProgress = tasks.length
-      ? tasks.reduce((s, t) => s + (Number(t.progress) || 0), 0) / (tasks.length * 100)
-      : 0;
-    const doneTasks = tasks.filter((t) => t.status === "Done").length;
-    const blockedTasks = tasks.filter((t) => t.status === "Blocked").length;
+    const doneTasks = tasks.filter((t) => t.status === "Done" || t.eodStatus === "Completed").length;
+    const pendingEod = tasks.filter((t) => (t.eodStatus || "Pending") === "Pending" && t.status !== "Done").length;
+    const carryOverTasks = tasks.filter((t) => t.eodStatus === "Carry Over").length;
+    const blockedTasks = tasks.filter((t) => t.status === "Blocked" || t.eodStatus === "Blocked").length;
     const overdueTasks = tasks.filter((t) => isOverdue(t, todayStr)).length;
     const openIssues = issues.filter((i) => i.status !== "Resolved").length;
 
     const summaryRows = [
-      { height: 26, cells: [{ v: "lightbrigade's logs — Team & Project Status Report", s: STYLES.TITLE }] },
+      { height: 26, cells: [{ v: "lightbrigade's logs — Team & Daily EOD Report", s: STYLES.TITLE }] },
       { height: 20, cells: [{ v: `Generated: ${new Date().toLocaleString()}  |  Scope: ${filterSummary}`, s: STYLES.SUBTITLE }] },
       { height: 10, cells: [] },
       { height: 22, cells: [{ v: "Key Metrics", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }] },
       { height: 22, cells: [{ v: "Metric", s: STYLES.HEADER }, { v: "Value", s: STYLES.HEADER }, { v: "Notes", s: STYLES.HEADER }] },
-      { height: 20, cells: [{ v: "Total Projects Included", s: STYLES.BODY }, { v: projects.length, s: STYLES.CENTER }, { v: "Active & planned workstreams", s: STYLES.BODY }] },
-      { height: 20, cells: [{ v: "Total Assigned Tasks", s: STYLES.BODY_ALT }, { v: tasks.length, s: STYLES.CENTER_ALT }, { v: `${doneTasks} completed`, s: STYLES.BODY_ALT }] },
-      { height: 20, cells: [{ v: "Average Task Progress", s: STYLES.BODY }, { v: avgProgress, s: STYLES.PCT }, { v: "Mean completion across listed tasks", s: STYLES.BODY }] },
+      { height: 20, cells: [{ v: "Total Projects Included", s: STYLES.BODY }, { v: projects.length, s: STYLES.CENTER }, { v: "Active & planned projects", s: STYLES.BODY }] },
+      { height: 20, cells: [{ v: "Total Assigned Tasks", s: STYLES.BODY_ALT }, { v: tasks.length, s: STYLES.CENTER_ALT }, { v: `${doneTasks} completed at EOD`, s: STYLES.BODY_ALT }] },
+      { height: 20, cells: [{ v: "Completed at EOD", s: STYLES.BODY }, { v: doneTasks, s: doneTasks > 0 ? STYLES.BADGE_GREEN : STYLES.CENTER }, { v: `${pendingEod} pending · ${carryOverTasks} carry over`, s: STYLES.BODY }] },
       { height: 20, cells: [{ v: "Blocked Tasks", s: STYLES.BODY_ALT }, { v: blockedTasks, s: blockedTasks > 0 ? STYLES.BADGE_RED : STYLES.CENTER_ALT }, { v: "Requires manager attention", s: STYLES.BODY_ALT }] },
       { height: 20, cells: [{ v: "Overdue Tasks", s: STYLES.BODY }, { v: overdueTasks, s: overdueTasks > 0 ? STYLES.BADGE_RED : STYLES.CENTER }, { v: `Past due as of ${todayStr}`, s: STYLES.BODY }] },
       { height: 20, cells: [{ v: "Open / Investigating Issues", s: STYLES.BODY_ALT }, { v: openIssues, s: openIssues > 0 ? STYLES.BADGE_AMBER : STYLES.CENTER_ALT }, { v: `${issues.length} total issues logged`, s: STYLES.BODY_ALT }] },
       { height: 14, cells: [] },
-      { height: 22, cells: [{ v: "Team Workload & Progress Rollup", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }] },
+      { height: 22, cells: [{ v: "Team Workload & EOD Rollup", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }, { v: "", s: STYLES.SECTION }] },
       { height: 22, cells: [
         { v: "Team Member", s: STYLES.HEADER },
         { v: "Role", s: STYLES.HEADER },
         { v: "Assigned Tasks", s: STYLES.HEADER },
-        { v: "Completed", s: STYLES.HEADER },
-        { v: "Blocked", s: STYLES.HEADER },
-        { v: "Avg Progress", s: STYLES.HEADER }
+        { v: "Completed EOD", s: STYLES.HEADER },
+        { v: "Pending / Carry Over", s: STYLES.HEADER },
+        { v: "Blocked", s: STYLES.HEADER }
       ] }
     ];
 
     members.forEach((m, idx) => {
       const mTasks = tasks.filter((t) => t.assigneeId === m.id);
-      const mDone = mTasks.filter((t) => t.status === "Done").length;
-      const mBlocked = mTasks.filter((t) => t.status === "Blocked").length;
-      const mAvg = mTasks.length ? mTasks.reduce((s, t) => s + (Number(t.progress) || 0), 0) / (mTasks.length * 100) : 0;
+      const mDone = mTasks.filter((t) => t.status === "Done" || t.eodStatus === "Completed").length;
+      const mBlocked = mTasks.filter((t) => t.status === "Blocked" || t.eodStatus === "Blocked").length;
+      const mOpen = Math.max(0, mTasks.length - mDone - mBlocked);
       const alt = idx % 2 === 1;
       summaryRows.push({
         height: 20,
@@ -416,9 +416,9 @@
           { v: m.name, s: alt ? STYLES.BODY_ALT : STYLES.BODY },
           { v: m.role || "", s: alt ? STYLES.BODY_ALT : STYLES.BODY },
           { v: mTasks.length, s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
-          { v: mDone, s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
-          { v: mBlocked, s: mBlocked > 0 ? STYLES.BADGE_RED : (alt ? STYLES.CENTER_ALT : STYLES.CENTER) },
-          { v: mAvg, s: alt ? STYLES.PCT_ALT : STYLES.PCT }
+          { v: mDone, s: mDone > 0 ? STYLES.BADGE_GREEN : (alt ? STYLES.CENTER_ALT : STYLES.CENTER) },
+          { v: mOpen, s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
+          { v: mBlocked, s: mBlocked > 0 ? STYLES.BADGE_RED : (alt ? STYLES.CENTER_ALT : STYLES.CENTER) }
         ]
       });
     });
@@ -442,16 +442,16 @@
         { v: "Project", s: STYLES.HEADER },
         { v: "Status", s: STYLES.HEADER },
         { v: "Target Date", s: STYLES.HEADER },
-        { v: "Tasks", s: STYLES.HEADER },
-        { v: "Open Issues", s: STYLES.HEADER },
-        { v: "Avg Progress", s: STYLES.HEADER }
+        { v: "Total Tasks", s: STYLES.HEADER },
+        { v: "Completed", s: STYLES.HEADER },
+        { v: "Open Issues", s: STYLES.HEADER }
       ]
     });
 
     projects.forEach((p, idx) => {
       const pTasks = tasks.filter((t) => t.projectId === p.id);
+      const pDone = pTasks.filter((t) => t.status === "Done" || t.eodStatus === "Completed").length;
       const pIssues = issues.filter((i) => i.projectId === p.id && i.status !== "Resolved").length;
-      const pAvg = pTasks.length ? pTasks.reduce((s, t) => s + (Number(t.progress) || 0), 0) / (pTasks.length * 100) : 0;
       const alt = idx % 2 === 1;
       summaryRows.push({
         height: 20,
@@ -460,33 +460,33 @@
           { v: p.status, s: statusStyle(p.status) },
           { v: p.targetDate || "—", s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
           { v: pTasks.length, s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
-          { v: pIssues, s: pIssues > 0 ? STYLES.BADGE_AMBER : (alt ? STYLES.CENTER_ALT : STYLES.CENTER) },
-          { v: pAvg, s: alt ? STYLES.PCT_ALT : STYLES.PCT }
+          { v: pDone, s: pDone > 0 ? STYLES.BADGE_GREEN : (alt ? STYLES.CENTER_ALT : STYLES.CENTER) },
+          { v: pIssues, s: pIssues > 0 ? STYLES.BADGE_AMBER : (alt ? STYLES.CENTER_ALT : STYLES.CENTER) }
         ]
       });
     });
 
-    // ---- Sheet 2: Tasks & Progress ----
+    // ---- Sheet 2: Tasks & EOD ----
     const taskHeaders = [
       "Task ID",
-      "Project",
+      "Task Date",
+      "Project / Type",
       "Task Title",
       "Assigned To",
       "Role",
       "Priority",
       "Status",
-      "Progress",
-      "Assigned Date",
+      "EOD Outcome",
       "Due Date",
       "Overdue?",
       "Open Issues",
-      "Notes & Check-in History"
+      "EOD & Manager Notes"
     ];
     const taskRows = [
       { height: 26, cells: taskHeaders.map((h) => ({ v: h, s: STYLES.HEADER })) }
     ];
-    const taskColMin = [11, 20, 30, 18, 18, 12, 14, 11, 13, 13, 11, 12, 46];
-    const taskColWidths = [11, 22, 34, 18, 18, 12, 14, 11, 13, 13, 11, 12, 50];
+    const taskColMin = [11, 13, 20, 30, 18, 18, 12, 14, 15, 13, 11, 12, 46];
+    const taskColWidths = [11, 13, 22, 34, 18, 18, 12, 14, 15, 13, 11, 12, 50];
 
     tasks.forEach((t, idx) => {
       const alt = idx % 2 === 1;
@@ -494,17 +494,18 @@
       const mem = memberMap.get(t.assigneeId);
       const overdue = isOverdue(t, todayStr);
       const linkedOpenIssues = issues.filter((i) => i.taskId === t.id && i.status !== "Resolved").length;
-      const notes = formatLatestNotes(t);
+      const eodOutcome = t.eodStatus || (t.status === "Done" ? "Completed" : "Pending");
+      const notes = [t.eodNote ? `EOD: ${t.eodNote}` : "", formatLatestNotes(t)].filter(Boolean).join("\n");
       const cells = [
         { v: t.code || t.id, s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
-        { v: proj ? proj.name : "Unassigned", s: alt ? STYLES.BODY_ALT : STYLES.BODY },
+        { v: t.taskDate || t.assignedDate || "", s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
+        { v: proj ? proj.name : "Separate Task", s: alt ? STYLES.BODY_ALT : STYLES.BODY },
         { v: t.title, s: alt ? STYLES.BODY_ALT : STYLES.BODY },
         { v: mem ? mem.name : "Unassigned", s: alt ? STYLES.BODY_ALT : STYLES.BODY },
         { v: mem ? (mem.role || "") : "", s: alt ? STYLES.BODY_ALT : STYLES.BODY },
         { v: t.priority, s: statusStyle(t.priority) },
         { v: t.status, s: statusStyle(t.status) },
-        { v: (Number(t.progress) || 0) / 100, s: alt ? STYLES.PCT_ALT : STYLES.PCT },
-        { v: t.assignedDate || "", s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
+        { v: eodOutcome, s: statusStyle(eodOutcome) },
         { v: t.dueDate || "", s: alt ? STYLES.CENTER_ALT : STYLES.CENTER },
         { v: overdue ? "YES" : "No", s: overdue ? STYLES.BADGE_RED : (alt ? STYLES.CENTER_ALT : STYLES.CENTER) },
         { v: linkedOpenIssues, s: linkedOpenIssues > 0 ? STYLES.BADGE_AMBER : (alt ? STYLES.CENTER_ALT : STYLES.CENTER) },
@@ -622,7 +623,7 @@
         })
       },
       {
-        name: sanitizeSheetName("Tasks & Progress"),
+        name: sanitizeSheetName("Tasks & EOD"),
         xml: buildSheetXml({
           rows: taskRows,
           colWidths: computeColWidths(taskRows, taskColMin, 52),
@@ -712,33 +713,35 @@
     const projectMap = new Map(projects.map((p) => [p.id, p]));
     const memberMap = new Map(members.map((m) => [m.id, m]));
     const headers = [
-      "Task ID", "Project", "Task Title", "Assigned To", "Role",
-      "Priority", "Status", "Progress (%)", "Assigned Date", "Due Date",
-      "Overdue", "Open Issues", "Notes & Check-in History"
+      "Task ID", "Task Date", "Project / Type", "Task Title", "Assigned To", "Role",
+      "Priority", "Status", "EOD Outcome", "Due Date",
+      "Overdue", "Open Issues", "EOD & Manager Notes"
     ];
     const lines = [headers.map(csvCell).join(",")];
     tasks.forEach((t) => {
       const proj = projectMap.get(t.projectId);
       const mem = memberMap.get(t.assigneeId);
       const openIssues = issues.filter((i) => i.taskId === t.id && i.status !== "Resolved").length;
+      const eodOutcome = t.eodStatus || (t.status === "Done" ? "Completed" : "Pending");
+      const notes = [t.eodNote ? `EOD: ${t.eodNote}` : "", formatLatestNotes(t)].filter(Boolean).join(" | ");
       lines.push([
         t.code || t.id,
-        proj ? proj.name : "Unassigned",
+        t.taskDate || t.assignedDate || "",
+        proj ? proj.name : "Separate Task",
         t.title,
         mem ? mem.name : "Unassigned",
         mem ? (mem.role || "") : "",
         t.priority,
         t.status,
-        `${Number(t.progress) || 0}%`,
-        t.assignedDate || "",
+        eodOutcome,
         t.dueDate || "",
         isOverdue(t, todayStr) ? "YES" : "No",
         openIssues,
-        formatLatestNotes(t)
+        notes
       ].map(csvCell).join(","));
     });
     const csvContent = "\uFEFF" + lines.join("\r\n");
-    const filename = `Tasks_Progress_${todayStr}.csv`;
+    const filename = `Tasks_EOD_${todayStr}.csv`;
     triggerDownload(textEncoder.encode(csvContent), filename, "text/csv;charset=utf-8");
     return filename;
   }
