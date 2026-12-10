@@ -394,17 +394,20 @@
 
         <!-- TEAM ROSTER VIEW -->
         <section class="view" id="view-team">
-          <div class="view-header">
-            <div>
-              <h1>Team Roster</h1>
-              <p class="subtitle">Add your team members, manage roles, skills, weekly capacity, and availability.</p>
+          <div id="team-list-wrap">
+            <div class="view-header">
+              <div>
+                <h1>Team Roster</h1>
+                <p class="subtitle">Click any team member to view their full profile, detail cards, tasks, modules, issues, and 1:1 logs.</p>
+              </div>
+              <div class="view-header-actions">
+                <button class="btn btn-secondary" data-goto="workload" type="button">Workload &amp; Capacity</button>
+                <button class="btn btn-primary" id="team-add-btn" type="button">+ Add Team Member</button>
+              </div>
             </div>
-            <div class="view-header-actions">
-              <button class="btn btn-secondary" data-goto="workload" type="button">Workload &amp; Capacity</button>
-              <button class="btn btn-primary" id="team-add-btn" type="button">+ Add Team Member</button>
-            </div>
+            <div class="cards-grid" id="team-grid"></div>
           </div>
-          <div class="cards-grid" id="team-grid"></div>
+          <div id="member-detail-view" hidden></div>
         </section>
 
         <!-- WORKLOAD & CAPACITY VIEW -->

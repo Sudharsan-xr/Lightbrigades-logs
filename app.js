@@ -19,6 +19,7 @@
   const ui = {
     view: "overview",
     selectedProjectId: null,
+    selectedMemberId: null,
     dailyDate: todayIso(),
     taskMode: "table", // 'table' | 'board'
     search: "",
@@ -152,7 +153,10 @@
 
   function normalizeState(raw) {
     const s = raw || createEmptyState();
-    s.members = Array.isArray(s.members) ? s.members : [];
+    s.members = Array.isArray(s.members) ? s.members.map((m) => ({
+      ...m,
+      detailCards: Array.isArray(m.detailCards) ? m.detailCards : []
+    })) : [];
     s.projects = Array.isArray(s.projects) ? s.projects : [];
     s.modules = Array.isArray(s.modules) ? s.modules.map((m) => ({
       ...m,
@@ -604,7 +608,7 @@
         const mBlocked = mTasks.filter((t) => t.status === "Blocked" || getTaskEod(t) === "Blocked").length;
         const ratio = mTasks.length ? Math.round((mDone / mTasks.length) * 100) : 0;
         return `
-          <div class="stack-row" data-filter-member="${esc(m.id)}">
+          <div class="stack-row" data-open-member="${esc(m.id)}">
             <div class="stack-row-top">
               <div class="member-pill">
                 <span class="avatar" style="background:${esc(m.color || "#6366f1")}">${esc(initials(m.name))}</span>
@@ -900,6 +904,8 @@
                 : `<span class="tag-chip">Separate Task</span>`}
               ${mod ? `<span class="badge ${statusBadgeClass(mod.stage)}" style="font-size:10.5px">${esc(mod.name)} · ${esc(mod.stage)}</span>` : ""}
               ${sharedWith.length ? `<span class="tag-chip" title="Shared task">Shared w/ ${esc(sharedWith.join(", "))}</span>` : ""}
+              ${t.carriedFromId ? `<span class="tag-chip">Carried Over</span>` : ""}
+              ${t.completedViaCarryOverDate ? `<span class="badge badge-success" style="font-size:10.5px">Completed ${esc(t.completedViaCarryOverDate)}</span>` : ""}
               <span class="badge ${statusBadgeClass(t.priority)}">${esc(t.priority)}</span>
             </div>
           </div>
@@ -1070,6 +1076,7 @@
         else if (task.status === "Blocked") task.eodStatus = "Blocked";
         else if (task.eodStatus === "Completed") task.eodStatus = "Pending";
         task.updatedAt = nowStamp();
+        syncCarryOverChain(task);
         commit();
         showToast(`Moved ${task.code} to ${task.status}`);
       });
@@ -1365,13 +1372,30 @@
     });
   }
 
-  // ---- Team Roster View ----
+  // ---- Team Roster & Member Profile Detail View ----
   function renderTeam() {
+    const listWrap = document.getElementById("team-list-wrap");
+    const detailWrap = document.getElementById("member-detail-view");
     const grid = document.getElementById("team-grid");
+
+    if (ui.selectedMemberId) {
+      const mem = state.members.find((m) => m.id === ui.selectedMemberId);
+      if (mem) {
+        listWrap.hidden = true;
+        detailWrap.hidden = false;
+        renderMemberDetail(mem);
+        return;
+      }
+      ui.selectedMemberId = null;
+    }
+
+    listWrap.hidden = false;
+    detailWrap.hidden = true;
+
     if (!state.members.length) {
       grid.innerHTML = `
         <div class="panel empty-state" style="grid-column:1/-1">
-          <p>Your team roster is empty. Add your team members so you can assign daily, module, or separate tasks and track EOD completion.</p>
+          <p>Your team roster is empty. Add your team members so you can assign daily, module, or separate tasks and click their profiles for full details.</p>
           <button type="button" class="btn btn-primary btn-sm" id="team-empty-add">+ Add First Team Member</button>
         </div>
       `;
@@ -1388,7 +1412,7 @@
       const skills = String(m.skills || "").split(",").map((s) => s.trim()).filter(Boolean);
 
       return `
-        <article class="entity-card">
+        <article class="entity-card member-card-clickable" data-open-member="${esc(m.id)}">
           <div class="entity-card-header">
             <div class="member-pill">
               <span class="avatar avatar-lg" style="background:${esc(m.color || "#6366f1")}">${esc(initials(m.name))}</span>
@@ -1427,14 +1451,308 @@
           <div class="entity-card-footer">
             <span style="font-size:12px;color:var(--text-muted)">${esc(m.contact || `Cap: ${Number(m.capacity) || 5} tasks`)}</span>
             <div style="display:flex;gap:6px">
+              <button type="button" class="btn btn-primary btn-sm" data-open-member="${esc(m.id)}">Profile →</button>
               <button type="button" class="btn btn-secondary btn-sm" data-assign-to-member="${esc(m.id)}">+ Task</button>
-              <button type="button" class="btn btn-ghost btn-sm" data-filter-member="${esc(m.id)}">Tasks</button>
               <button type="button" class="btn btn-ghost btn-sm" data-edit-member="${esc(m.id)}">Edit</button>
             </div>
           </div>
         </article>
       `;
     }).join("");
+  }
+
+  function renderMemberDetail(m) {
+    const detailWrap = document.getElementById("member-detail-view");
+    const projectMap = new Map(state.projects.map((p) => [p.id, p]));
+    const moduleMap = new Map(state.modules.map((mod) => [mod.id, mod]));
+
+    const mTasks = state.tasks
+      .filter((t) => taskMatchesMember(t, m.id))
+      .sort((a, b) => getTaskDate(b).localeCompare(getTaskDate(a)));
+    const mDone = mTasks.filter(isTaskCompleted).length;
+    const mOpen = mTasks.length - mDone;
+    const today = todayIso();
+    const mToday = mTasks.filter((t) => getTaskDate(t) === today);
+    const mTodayDone = mToday.filter(isTaskCompleted).length;
+    const mMods = state.modules.filter((mod) => (mod.assigneeIds || []).includes(m.id));
+    const mIssues = state.issues.filter((i) => i.ownerId === m.id);
+    const mLogs = state.checkins.filter((c) => c.memberId === m.id);
+    const skills = String(m.skills || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const customCards = Array.isArray(m.detailCards) ? m.detailCards : [];
+    const cap = Number(m.capacity) || 5;
+
+    detailWrap.innerHTML = `
+      <div class="project-detail-wrap">
+        <div class="view-header">
+          <div>
+            <button type="button" class="btn btn-ghost btn-sm" id="mem-back-btn" style="margin-bottom:6px;padding-left:0">← Back to Team Roster</button>
+            <div class="member-pill" style="gap:12px">
+              <span class="avatar avatar-lg" style="width:48px;height:48px;font-size:17px;background:${esc(m.color || "#6366f1")}">${esc(initials(m.name))}</span>
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <h1 style="font-size:23px;font-weight:800">${esc(m.name)}</h1>
+                  <span class="badge ${statusBadgeClass(m.availability || "Available")}">${esc(m.availability || "Available")}</span>
+                </div>
+                <p class="subtitle">${esc(m.role || "Team Member")}${m.contact ? ` · ${esc(m.contact)}` : ""} · Capacity: ${mOpen} / ${cap} open tasks</p>
+              </div>
+            </div>
+          </div>
+          <div class="view-header-actions">
+            <button type="button" class="btn btn-secondary" data-edit-member="${esc(m.id)}">Edit Profile</button>
+            <button type="button" class="btn btn-secondary" id="mem-add-card-btn">+ Add Detail Card</button>
+            <button type="button" class="btn btn-secondary" id="mem-add-log-btn">+ 1:1 / Team Log</button>
+            <button type="button" class="btn btn-primary" data-assign-to-member="${esc(m.id)}">+ Assign Task</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Today's Tasks</div>
+            <div class="kpi-value">${mToday.length}</div>
+            <div class="kpi-sub">${mTodayDone} completed EOD</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Total Completed</div>
+            <div class="kpi-value" style="color:var(--success)">${mDone} / ${mTasks.length}</div>
+            <div class="kpi-sub">${mOpen} open remaining</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Modules Assigned</div>
+            <div class="kpi-value">${mMods.length}</div>
+            <div class="kpi-sub">${mMods.filter((mod) => mod.stage === "Deployed").length} deployed</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Issues Owned</div>
+            <div class="kpi-value" style="color:${mIssues.filter((i) => i.status !== "Resolved").length ? "var(--warning)" : "inherit"}">${mIssues.filter((i) => i.status !== "Resolved").length}</div>
+            <div class="kpi-sub">${mIssues.length} total issues</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">1:1 &amp; Logs</div>
+            <div class="kpi-value">${mLogs.length}</div>
+            <div class="kpi-sub">Recorded check-ins</div>
+          </div>
+        </div>
+
+        <!-- Profile & Custom Detail Cards -->
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Profile &amp; Detail Cards</h2>
+            <button type="button" class="btn btn-primary btn-sm" id="mem-add-card-btn-2">+ Add Detail Card</button>
+          </div>
+          <div class="detail-cards-grid">
+            <div class="profile-detail-card">
+              <div class="profile-detail-label">Role &amp; Availability</div>
+              <div class="profile-detail-value">${esc(m.role || "Team Member")} · ${esc(m.availability || "Available")}</div>
+            </div>
+            <div class="profile-detail-card">
+              <div class="profile-detail-label">Contact / Handle</div>
+              <div class="profile-detail-value">${esc(m.contact || "Not set")}</div>
+            </div>
+            <div class="profile-detail-card">
+              <div class="profile-detail-label">Workload Capacity</div>
+              <div class="profile-detail-value">${mOpen} open / ${cap} max tasks</div>
+            </div>
+            <div class="profile-detail-card">
+              <div class="profile-detail-label">Skills &amp; Focus</div>
+              <div class="profile-detail-value">${skills.length ? esc(skills.join(", ")) : "Not specified"}</div>
+            </div>
+            ${m.notes ? `
+              <div class="profile-detail-card" style="grid-column:span 2">
+                <div class="profile-detail-label">Manager Notes</div>
+                <div class="profile-detail-value" style="font-weight:500">${esc(m.notes)}</div>
+              </div>
+            ` : ""}
+            ${customCards.map((card) => `
+              <div class="profile-detail-card">
+                <div class="profile-detail-card-top">
+                  <span class="profile-detail-label">${esc(card.label)}</span>
+                  <div style="display:flex;gap:4px">
+                    <button type="button" class="btn btn-ghost btn-sm" style="padding:1px 6px;font-size:11px" data-edit-detail-card="${esc(card.id)}">Edit</button>
+                    <button type="button" class="btn btn-ghost btn-sm" style="padding:1px 6px;font-size:11px;color:var(--danger)" data-delete-detail-card="${esc(card.id)}">✕</button>
+                  </div>
+                </div>
+                <div class="profile-detail-value">${esc(card.value)}</div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+
+        <!-- Assigned Modules -->
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Assigned Modules &amp; Lifecycles (${mMods.length})</h2>
+          </div>
+          ${mMods.length ? `
+            <div class="stack-list">
+              ${mMods.map((mod) => {
+                const proj = projectMap.get(mod.projectId);
+                return `
+                  <div class="module-detail-card">
+                    <div class="module-detail-top">
+                      <div>
+                        <div style="font-weight:700">
+                          <span class="mono-id">${esc(mod.code)}</span> ${esc(mod.name)}
+                          ${proj ? `<span class="tag-chip" style="margin-left:6px">${esc(proj.name)}</span>` : ""}
+                        </div>
+                      </div>
+                      <div class="module-detail-actions">
+                        <select class="inline-select" data-inline-module-stage="${esc(mod.id)}" aria-label="Module lifecycle stage">
+                          ${LIFECYCLE_STAGES.map((st) => `<option value="${st}" ${mod.stage === st ? "selected" : ""}>${st}</option>`).join("")}
+                        </select>
+                        <button type="button" class="btn btn-primary btn-sm" data-quick-module-task="${esc(mod.id)}">⚡ Add to Today</button>
+                      </div>
+                    </div>
+                    ${renderLifecycleBar(mod.stage)}
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          ` : `<div style="font-size:13px;color:var(--text-muted)">Not assigned to any project modules yet.</div>`}
+        </div>
+
+        <!-- All Assigned Tasks -->
+        <div class="panel">
+          <div class="panel-header">
+            <h2>All Assigned Tasks &amp; EOD History (${mTasks.length})</h2>
+            <button type="button" class="btn btn-primary btn-sm" data-assign-to-member="${esc(m.id)}">+ Assign Task</button>
+          </div>
+          ${mTasks.length ? `
+            <div class="stack-list">
+              ${mTasks.map((t) => {
+                const proj = projectMap.get(t.projectId);
+                const mod = t.moduleId ? moduleMap.get(t.moduleId) : null;
+                const eod = getTaskEod(t);
+                const done = isTaskCompleted(t);
+                return `
+                  <div class="daily-task-row ${done ? "is-completed" : ""}">
+                    <div class="daily-task-main">
+                      <button type="button" class="eod-toggle-btn ${done ? "checked" : ""}" data-toggle-eod="${esc(t.id)}" title="Toggle EOD Completed">✓</button>
+                      <div style="cursor:pointer;min-width:0" data-open-drawer="task" data-id="${esc(t.id)}">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                          <span class="mono-id">${esc(t.code)}</span>
+                          <span style="font-weight:600;${done ? "text-decoration:line-through;opacity:0.75" : ""}">${esc(t.title)}</span>
+                          <span class="tag-chip">${esc(getTaskDate(t))}</span>
+                          ${proj ? `<span class="project-chip" style="font-size:11.5px"><span class="color-dot" style="background:${esc(proj.color || "#6366f1")}"></span>${esc(proj.name)}</span>` : `<span class="tag-chip">Separate Task</span>`}
+                          ${mod ? `<span class="badge ${statusBadgeClass(mod.stage)}" style="font-size:10.5px">${esc(mod.name)} · ${esc(mod.stage)}</span>` : ""}
+                          ${t.carriedFromId ? `<span class="tag-chip">Carried Over</span>` : ""}
+                          ${t.completedViaCarryOverDate ? `<span class="badge badge-success" style="font-size:10.5px">Completed ${esc(t.completedViaCarryOverDate)}</span>` : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <div class="daily-task-controls">
+                      <select class="inline-select ${selectEodClass(eod)}" data-inline-eod="${esc(t.id)}" aria-label="EOD outcome">
+                        ${EOD_STATUSES.map((s) => `<option value="${s}" ${eod === s ? "selected" : ""}>EOD: ${s}</option>`).join("")}
+                      </select>
+                      <button type="button" class="btn btn-ghost btn-sm" data-open-drawer="task" data-id="${esc(t.id)}">Details</button>
+                      <button type="button" class="btn btn-danger btn-sm" data-delete-task="${esc(t.id)}">Remove</button>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          ` : `<div style="font-size:13px;color:var(--text-muted)">No tasks assigned to ${esc(m.name)} yet.</div>`}
+        </div>
+
+        <div class="two-col-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Issues Owned (${mIssues.length})</h2>
+              <button type="button" class="btn btn-secondary btn-sm" id="mem-add-issue-btn">+ Log Issue</button>
+            </div>
+            ${mIssues.length ? `
+              <div class="stack-list">
+                ${mIssues.map((iss) => `
+                  <div class="stack-row" data-open-drawer="issue" data-id="${esc(iss.id)}">
+                    <div class="stack-row-top">
+                      <span class="stack-row-title"><span class="mono-id">${esc(iss.code)}</span> ${esc(iss.title)}</span>
+                      <span class="badge ${statusBadgeClass(iss.status)}">${esc(iss.status)}</span>
+                    </div>
+                    <div class="stack-row-meta">
+                      <span class="badge ${statusBadgeClass(iss.severity)}">${esc(iss.severity)}</span>
+                      <span>Reported ${esc(iss.reportedDate || "—")}</span>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            ` : `<div style="font-size:13px;color:var(--text-muted)">No issues owned by ${esc(m.name)}.</div>`}
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>1:1 &amp; Team Logs (${mLogs.length})</h2>
+              <button type="button" class="btn btn-secondary btn-sm" id="mem-add-log-btn-2">+ New Log</button>
+            </div>
+            ${mLogs.length ? `
+              <div class="stack-list">
+                ${mLogs.map((c) => `
+                  <div class="log-entry">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                      <span class="badge ${statusBadgeClass(c.type)}">${esc(c.type)}</span>
+                      <span class="log-entry-date">${esc(c.date)}</span>
+                    </div>
+                    <div class="log-entry-text">${esc(c.summary)}</div>
+                    ${c.nextAction ? `<div style="font-size:12px;color:var(--accent-2);margin-top:4px"><strong>Next:</strong> ${esc(c.nextAction)}</div>` : ""}
+                  </div>
+                `).join("")}
+              </div>
+            ` : `<div style="font-size:13px;color:var(--text-muted)">No 1:1 or check-in logs recorded yet.</div>`}
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("mem-back-btn").addEventListener("click", () => {
+      ui.selectedMemberId = null;
+      renderTeam();
+    });
+    document.getElementById("mem-add-card-btn").addEventListener("click", () => openDetailCardModal(m.id));
+    document.getElementById("mem-add-card-btn-2").addEventListener("click", () => openDetailCardModal(m.id));
+    document.getElementById("mem-add-log-btn").addEventListener("click", () => openCheckinModal(null, { memberId: m.id }));
+    document.getElementById("mem-add-log-btn-2").addEventListener("click", () => openCheckinModal(null, { memberId: m.id }));
+    document.getElementById("mem-add-issue-btn").addEventListener("click", () => openIssueModal(null, { ownerId: m.id }));
+  }
+
+  function openDetailCardModal(memberId, cardId = null) {
+    const member = state.members.find((x) => x.id === memberId);
+    if (!member) return;
+    member.detailCards = Array.isArray(member.detailCards) ? member.detailCards : [];
+    const editing = cardId ? member.detailCards.find((c) => c.id === cardId) : null;
+    const card = editing || { label: "", value: "" };
+
+    openModal(editing ? `Edit Detail Card — ${member.name}` : `Add Detail Card — ${member.name}`, `
+      <form id="detail-card-form" class="form-grid" autocomplete="off">
+        <div class="form-field full">
+          <label for="dc-label">Card Title / Field Name *</label>
+          <input id="dc-label" autocomplete="off" required value="${esc(card.label)}" placeholder="e.g. Shift Timing, Phone, Department, Location, Device..." />
+        </div>
+        <div class="form-field full">
+          <label for="dc-value">Details / Value *</label>
+          <textarea id="dc-value" required rows="3" placeholder="Enter details for ${esc(member.name)}...">${esc(card.value)}</textarea>
+        </div>
+        <div class="form-actions full">
+          <button type="button" class="btn btn-secondary" id="dc-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">${editing ? "Save Card" : "Add Detail Card"}</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById("dc-cancel").addEventListener("click", closeModal);
+    document.getElementById("detail-card-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const label = document.getElementById("dc-label").value.trim();
+      const value = document.getElementById("dc-value").value.trim();
+      if (!label || !value) return;
+      if (editing) {
+        editing.label = label;
+        editing.value = value;
+        showToast("Detail card updated.");
+      } else {
+        member.detailCards.push({ id: uid("card"), label, value });
+        showToast("Detail card added.");
+      }
+      closeModal();
+      commit();
+    });
   }
 
   // ---- Workload & Capacity View ----
@@ -1989,6 +2307,7 @@
       };
       if (editing) {
         Object.assign(editing, payload);
+        syncCarryOverChain(editing);
         showToast(`Updated ${editing.code}`);
       } else {
         const seq = state.meta.nextModSeq++;
@@ -2169,6 +2488,7 @@
 
       if (editing) {
         Object.assign(editing, payload);
+        syncCarryOverChain(editing);
         showToast(`Updated ${editing.code}`);
       } else {
         const seq = state.meta.nextTaskSeq++;
@@ -2270,6 +2590,7 @@
 
       if (editing) {
         Object.assign(editing, payload);
+        syncCarryOverChain(editing);
         showToast(`Updated ${editing.code}`);
       } else {
         const seq = state.meta.nextIssueSeq++;
@@ -2478,13 +2799,13 @@
     });
   }
 
-  function openCheckinModal(checkinId = null) {
+  function openCheckinModal(checkinId = null, defaults = {}) {
     const editing = checkinId ? state.checkins.find((c) => c.id === checkinId) : null;
     const c = editing || {
       date: todayIso(),
       type: "1:1",
-      memberId: ui.memberId !== "all" ? ui.memberId : "",
-      projectId: ui.projectId !== "all" ? ui.projectId : "",
+      memberId: defaults.memberId !== undefined ? defaults.memberId : (ui.memberId !== "all" ? ui.memberId : ""),
+      projectId: defaults.projectId !== undefined ? defaults.projectId : (ui.projectId !== "all" ? ui.projectId : ""),
       summary: "",
       nextAction: ""
     };
@@ -2545,6 +2866,7 @@
       };
       if (editing) {
         Object.assign(editing, payload);
+        syncCarryOverChain(editing);
         showToast(`Updated ${editing.code}`);
       } else {
         const seq = state.meta.nextLogSeq++;
@@ -2722,6 +3044,43 @@
     showToast(`${mod.name} → ${stage}`);
   }
 
+  function syncCarryOverChain(task) {
+    if (!task || !task.carriedFromId) return;
+    const completed = isTaskCompleted(task);
+    const doneDate = getTaskDate(task);
+    const visited = new Set([task.id]);
+    let curId = task.carriedFromId;
+    let syncedCount = 0;
+
+    while (curId && !visited.has(curId)) {
+      visited.add(curId);
+      const parent = state.tasks.find((x) => x.id === curId);
+      if (!parent) break;
+      if (completed) {
+        parent.status = "Done";
+        parent.eodStatus = "Completed";
+        parent.completedViaCarryOverDate = doneDate;
+        if (!parent.eodNote) {
+          parent.eodNote = `Completed on ${doneDate}`;
+        }
+        parent.updatedAt = nowStamp();
+        syncedCount++;
+      } else if (parent.completedViaCarryOverDate) {
+        parent.status = "To Do";
+        parent.eodStatus = "Carry Over";
+        if (parent.eodNote === `Completed on ${parent.completedViaCarryOverDate}`) {
+          parent.eodNote = "";
+        }
+        delete parent.completedViaCarryOverDate;
+        parent.updatedAt = nowStamp();
+      }
+      curId = parent.carriedFromId;
+    }
+    if (completed && syncedCount > 0) {
+      showToast(`Completed! Synced ${syncedCount} earlier carried-over task(s) as Completed.`);
+    }
+  }
+
   function toggleTaskEod(taskId) {
     const task = state.tasks.find((t) => t.id === taskId);
     if (!task) return;
@@ -2733,6 +3092,7 @@
       task.status = "Done";
     }
     task.updatedAt = nowStamp();
+    syncCarryOverChain(task);
     commit();
   }
 
@@ -2744,6 +3104,7 @@
     else if (eodVal === "Blocked") task.status = "Blocked";
     else if (task.status === "Done") task.status = "In Progress";
     task.updatedAt = nowStamp();
+    syncCarryOverChain(task);
     commit();
   }
 
@@ -2858,6 +3219,7 @@
   function switchView(viewName) {
     ui.view = viewName;
     if (viewName === "projects") ui.selectedProjectId = null;
+    if (viewName === "team") ui.selectedMemberId = null;
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.view === viewName);
     });
@@ -3177,6 +3539,36 @@
       const editMemBtn = e.target.closest("[data-edit-member]");
       if (editMemBtn) { openMemberModal(editMemBtn.dataset.editMember); return; }
 
+      const editCardBtn = e.target.closest("[data-edit-detail-card]");
+      if (editCardBtn && ui.selectedMemberId) {
+        openDetailCardModal(ui.selectedMemberId, editCardBtn.dataset.editDetailCard);
+        return;
+      }
+
+      const delCardBtn = e.target.closest("[data-delete-detail-card]");
+      if (delCardBtn && ui.selectedMemberId) {
+        const mem = state.members.find((m) => m.id === ui.selectedMemberId);
+        if (mem && confirm("Delete this detail card?")) {
+          mem.detailCards = (mem.detailCards || []).filter((c) => c.id !== delCardBtn.dataset.deleteDetailCard);
+          commit();
+          showToast("Detail card removed.");
+        }
+        return;
+      }
+
+      const openMemberBtn = e.target.closest("[data-open-member]");
+      if (openMemberBtn) {
+        ui.selectedMemberId = openMemberBtn.dataset.openMember;
+        if (ui.view !== "team") {
+          ui.view = "team";
+          document.querySelectorAll(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === "team"));
+          document.querySelectorAll(".view").forEach((sec) => sec.classList.toggle("active", sec.id === "view-team"));
+          window.scrollTo(0, 0);
+        }
+        renderTeam();
+        return;
+      }
+
       const editCheckinBtn = e.target.closest("[data-edit-checkin]");
       if (editCheckinBtn) { openCheckinModal(editCheckinBtn.dataset.editCheckin); return; }
 
@@ -3212,6 +3604,7 @@
         else if (task.status === "Blocked") task.eodStatus = "Blocked";
         else if (task.eodStatus === "Completed") task.eodStatus = "Pending";
         task.updatedAt = nowStamp();
+        syncCarryOverChain(task);
         commit();
         return;
       }
